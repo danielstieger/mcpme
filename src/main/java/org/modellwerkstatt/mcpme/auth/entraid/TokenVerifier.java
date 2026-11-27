@@ -1,4 +1,4 @@
-package org.modellwerkstatt.mcpme.core;
+package org.modellwerkstatt.mcpme.auth.entraid;
 
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.jwk.source.JWKSource;
@@ -9,8 +9,8 @@ import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.proc.DefaultJWTProcessor;
 import io.modelcontextprotocol.json.McpJsonDefaults;
 import io.modelcontextprotocol.json.TypeRef;
-import org.modellwerkstatt.mcpme.auth.IMcpAuthProvider;
 
+import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -34,7 +34,12 @@ public final class TokenVerifier {
         }
     }
 
-    private final IMcpAuthProvider provider;
+    /** Liefert zu einem geprüften Token den Benutzernamen der Anwendung. */
+    public interface UserLookup {
+        String retrieveUser(String accessToken, Map<String, Object> claims) throws IOException;
+    }
+
+    private final UserLookup userLookup;
     private final String issuer;
     private final List<String> audiences;
     /** Geprüfte Token und ihr Benutzername, damit Schlüsselprüfung und Abfrage nicht bei jedem Aufruf laufen. */
@@ -42,10 +47,15 @@ public final class TokenVerifier {
     private DefaultJWTProcessor<SecurityContext> processor;
     private Map<String, Object> issuerMetadata;
 
-    public TokenVerifier(IMcpAuthProvider provider) {
-        this.provider = provider;
-        this.issuer = provider.getIssuer();
-        this.audiences = provider.getAudiences();
+    /**
+     * @param issuer     Aussteller der Zugriffstoken, wie er im Token steht
+     * @param audiences  zulässige Werte für die Audience der Token
+     * @param userLookup woher der Benutzername zu einem geprüften Token kommt
+     */
+    public TokenVerifier(String issuer, List<String> audiences, UserLookup userLookup) {
+        this.issuer = issuer;
+        this.audiences = audiences;
+        this.userLookup = userLookup;
     }
 
     /** Prüft das Token und liefert den Benutzernamen daraus. */
@@ -76,7 +86,7 @@ public final class TokenVerifier {
         }
         String user;
         try {
-            user = provider.retrieveUser(token, claims.getClaims());
+            user = userLookup.retrieveUser(token, claims.getClaims());
         } catch (Exception e) {
             throw new Rejected("user name could not be determined: " + e.getMessage());
         }

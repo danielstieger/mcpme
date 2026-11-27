@@ -6,7 +6,7 @@ import org.modellwerkstatt.dataux.runtime.telemetrics.Dux;
 import org.modellwerkstatt.dataux.runtime.toolkit.IToolkit_UiFactory;
 import org.modellwerkstatt.manmap.runtime.IM3DatabaseDescription;
 import org.modellwerkstatt.objectflow.runtime.MoVersion;
-import org.modellwerkstatt.mcpme.auth.IMcpAuthProvider;
+import org.modellwerkstatt.mcpme.auth.IMcpAuth;
 import org.springframework.context.support.AbstractApplicationContext;
 import org.springframework.context.support.ClassPathXmlApplicationContext;
 
@@ -37,6 +37,8 @@ public class McpApplication {
 
     private final Map<String, AppInstance> instances = new ConcurrentHashMap<>();
     private final Map<String, String> signedInUsers = new ConcurrentHashMap<>();
+    /** Je Session die Adresse der Webanwendung, wie der Client sie sieht. */
+    private final Map<String, String> baseUrls = new ConcurrentHashMap<>();
     private final ScheduledExecutorService sweeper;
 
     /**
@@ -93,8 +95,7 @@ public class McpApplication {
         });
         sweeper.scheduleWithFixedDelay(this::closeIdleInstances, 1, 1, TimeUnit.MINUTES);
 
-        Dux.hl("mcpme: " + nameAndVersion + " (" + applicationFqName + ") ready on " + contextPath
-                + (factory.getFixedUser() == null ? "" : ", fixed user '" + factory.getFixedUser() + "'"));
+        Dux.hl("mcpme: " + nameAndVersion + " (" + applicationFqName + ") ready on " + contextPath);
     }
 
     public McpAppFactory getFactory() {
@@ -111,41 +112,56 @@ public class McpApplication {
      * @param harness Name und Version des MCP-Clients
      */
     public AppInstance instanceFor(String sessionId, String harness) {
-        return instances.computeIfAbsent(sessionId, id -> {
-            String user = factory.getFixedUser();
-            if (user == null) {
-                user = signedInUsers.get(id);
-            }
+        AppInstance instance = instances.computeIfAbsent(sessionId, id -> {
+            String user = signedInUsers.get(id);
             if (user == null) {
                 throw new IllegalStateException("No signed-in person for this session.");
             }
             return new AppInstance(id, user, harness, factory, appUiModule, jmxRegistration, serverName);
         });
+        instance.setBaseUrl(baseUrls.get(sessionId));
+        return instance;
     }
 
-    /** Die Stelle für die Anmeldung aus der Konfiguration, oder null, wenn keine konfiguriert ist. */
-    public IMcpAuthProvider getAuthProvider() {
-        Map<String, IMcpAuthProvider> providers = springContext.getBeansOfType(IMcpAuthProvider.class);
+    /** Die Instanz, die diese Adresse zum Hochladen ausgegeben hat, oder null. */
+    public AppInstance instanceForUpload(String ticket) {
+        for (AppInstance instance : instances.values()) {
+            if (instance.hasUploadTicket(ticket)) {
+                return instance;
+            }
+        }
+        return null;
+    }
+
+    /** Die Anmeldung aus der Konfiguration, oder null, wenn keine konfiguriert ist. */
+    public IMcpAuth getAuth() {
+        Map<String, IMcpAuth> providers = springContext.getBeansOfType(IMcpAuth.class);
         if (providers.size() > 1) {
-            throw new IllegalStateException("More than one IMcpAuthProvider configured: " + providers.keySet());
+            throw new IllegalStateException("More than one IMcpAuth configured: " + providers.keySet());
         }
         return providers.isEmpty() ? null : providers.values().iterator().next();
     }
 
     /**
-     * Bindet eine MCP-Session an die Person aus dem Zugriffstoken. Eine Session gehört für ihre ganze
+     * Bindet eine MCP-Session an die Person, die die Anmeldung festgestellt hat. Eine Session gehört für ihre ganze
      * Dauer einer Person.
      *
+     * @param baseUrl Adresse der Webanwendung, wie der Client sie in diesem Request sieht
      * @return false, wenn die Session schon einer anderen Person gehört
      */
-    public boolean bindUser(String sessionId, String user) {
+    public boolean bindUser(String sessionId, String user, String baseUrl) {
         String bound = signedInUsers.putIfAbsent(sessionId, user);
-        return bound == null || bound.equals(user);
+        if (bound != null && !bound.equals(user)) {
+            return false;
+        }
+        baseUrls.put(sessionId, baseUrl);
+        return true;
     }
 
     /** Fährt die Instanz einer MCP-Session herunter, falls es eine gibt. */
     public void closeInstance(String sessionId) {
         signedInUsers.remove(sessionId);
+        baseUrls.remove(sessionId);
         AppInstance instance = instances.remove(sessionId);
         if (instance != null) {
             shutdownQuietly(instance);

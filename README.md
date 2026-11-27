@@ -27,7 +27,7 @@ hands the same content to the agent as data.
 
 ## What an agent gets
 
-Ten tools, the same for every application:
+Eleven tools, the same for every application:
 
 | Tool | Purpose |
 | --- | --- |
@@ -36,6 +36,7 @@ Ten tools, the same for every application:
 | `start_command` | Start a command from an entry, or directly with parameter values |
 | `get_state` | Page, messages, forms, tables, commands and conclusion actions of the active command |
 | `get_rows` | Rows of a table by range or text search |
+| `get_image` | The picture of an image field, as image content the model can look at |
 | `set_fields` | Set form field values |
 | `select_rows` | Set the row selection of a table |
 | `conclude` | Run a conclusion action of the page, such as saving or moving on |
@@ -43,7 +44,9 @@ Ten tools, the same for every application:
 | `switch_command` | Make another open command the active one |
 
 Every changing tool returns the full state of the active command, so the agent does not have to
-ask again. Documents the application produces arrive as URLs, charts as their data.
+ask again. Documents the application produces arrive as URLs, charts as their data. A file for an
+upload field goes the other way over HTTP: the field carries a one-time URL the agent sends the
+file to.
 
 A session with an order application looks like this:
 
@@ -95,7 +98,6 @@ Settings of the application factory:
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `FixedUser` | none | Sign in every session as this user. For development only; turns sign-in off. |
 | `MaxRowsPerTable` | `20` | Rows of a table in one result |
 | `MaxOpenCommands` | `5` | Commands that may be open side by side |
 | `ShowFolded` | `true` | Include fields and columns the user interface folds away |
@@ -104,13 +106,19 @@ Settings of the application factory:
 
 ## Sign-in
 
-Without `FixedUser`, McpME is an OAuth resource server. It checks the access token of every
-request, answers `401` with a pointer to its metadata (RFC 9728) and binds the MCP session to the
-person from the token.
+Sign-in is separate from the rest of McpME. The servlet asks one `IMcpAuth` for the user of every
+request and binds the MCP session to that person; `McpmeServlet.service` documents the steps. The
+configuration of the application must contain exactly one of these elements:
 
-Sign-in through Entra ID is configured with one `EntraIdMcpAuth` element: tenant, client id and
-secret of the app registration, the scope, and where the user name comes from, either a claim of
-the token or a Microsoft Graph query.
+| Element | Sign-in |
+| --- | --- |
+| `org.modellwerkstatt.mcpme.auth.entraid.EntraIdMcpAuth` | Through Entra ID |
+| `org.modellwerkstatt.mcpme.auth.demo.DemoMcpAuth` | None. Every session runs as the one user given as its argument. For development only. |
+
+With `EntraIdMcpAuth`, McpME is an OAuth resource server. It checks the access token of every
+request and answers `401` with a pointer to its metadata (RFC 9728). The element takes tenant,
+client id and secret of the app registration, the scope, and where the user name comes from,
+either a claim of the token or a Microsoft Graph query.
 
 Two things to know when using Entra ID:
 
@@ -140,7 +148,7 @@ production application.
 
 Known gaps:
 
-- File upload is not supported.
+- File upload is tested with `curl` only, not with an agent.
 - The user name through Microsoft Graph is implemented but untested.
-- Image fields and links are untested.
+- Image fields and `get_image` are tested with `curl` only, not with an agent. Links are untested.
 - The URLs of generated documents are not protected by McpME.

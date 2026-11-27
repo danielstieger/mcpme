@@ -1,8 +1,13 @@
-package org.modellwerkstatt.mcpme.auth;
+package org.modellwerkstatt.mcpme.auth.entraid;
 
 import io.modelcontextprotocol.json.McpJsonDefaults;
 import io.modelcontextprotocol.json.TypeRef;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import org.joda.time.LocalDate;
+import org.modellwerkstatt.dataux.runtime.telemetrics.Dux;
+import org.modellwerkstatt.mcpme.auth.IMcpAuth;
+import org.modellwerkstatt.mcpme.auth.McpServerAddress;
 
 import java.io.IOException;
 import java.net.URI;
@@ -11,11 +16,17 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 /**
- * Anmeldung über Entra ID. Die Angaben entsprechen EntraIdOAuth2 der Oberflächen: Tenant, Kennung und
+ * Anmeldung über Entra ID. Der Server ist dabei ein OAuth Resource Server: Der Client holt sich bei
+ * Entra ID ein Zugriffstoken und schickt es mit jedem Request; der Server prüft es (TokenVerifier) und
+ * ermittelt daraus den Benutzernamen der Anwendung. Ohne gültiges Token antwortet er mit 401 und nennt
+ * dem Client, wo die Angaben zur Anmeldung stehen (RFC 9728).
+ *
+ * Die Angaben entsprechen EntraIdOAuth2 der Oberflächen: Tenant, Kennung und
  * Geheimnis der App-Registrierung, die Abfrage für den Benutzernamen und das Feld daraus.
  *
  * Der Benutzername kommt wie dort aus einer Abfrage (üblich: Microsoft Graph, /me). Das Token des
@@ -24,7 +35,10 @@ import java.util.Map;
  * angegeben, steht der Benutzername unter dem Feldnamen direkt im Token; ein Geheimnis braucht es dann
  * nicht.
  */
-public class EntraIdMcpAuth implements IMcpAuthProvider {
+public class EntraIdMcpAuth implements IMcpAuth {
+
+    private static final String METADATA_PATH = "/.well-known/oauth-protected-resource";
+
 
     private final String tokenEndpoint;
     private final String issuer;
@@ -35,6 +49,8 @@ public class EntraIdMcpAuth implements IMcpAuthProvider {
     private final String usernameField;
     private LocalDate expirationDate;
     private boolean relay = true;
+    private final TokenVerifier verifier;
+    private final OAuthRelay oauthRelay;
 
     /**
      * @param tenant         Tenant-ID
@@ -54,6 +70,9 @@ public class EntraIdMcpAuth implements IMcpAuthProvider {
         this.scope = scope_name.contains("://") ? scope_name.trim() : "api://" + this.clientId + "/" + scope_name.trim();
         this.userInfoEndpoint = query_url == null ? "" : query_url.trim();
         this.usernameField = username_field.trim();
+        // Token im Format 2 tragen die Client-ID als Audience, ältere die Anwendungs-ID-URI.
+        this.verifier = new TokenVerifier(issuer, List.of(clientId, "api://" + clientId), this::retrieveUser);
+        this.oauthRelay = new OAuthRelay(verifier, scope);
     }
 
     /** Format yyyy-MM-dd, wie bei EntraIdOAuth2. */
@@ -69,12 +88,16 @@ public class EntraIdMcpAuth implements IMcpAuthProvider {
         return "" + expirationDate;
     }
 
+    /**
+     * Der Server vermittelt Anmeldung und Tokenabruf und lässt den Parameter 'resource' weg (Vorgabe:
+     * ein). Ausgeschaltet verweist er Clients direkt an Entra ID.
+     */
     public void setRelay(boolean relay) {
         this.relay = relay;
     }
 
     @Override
-    public String getAuthProviderName() {
+    public String getName() {
         return "EntraID";
     }
 
@@ -83,29 +106,71 @@ public class EntraIdMcpAuth implements IMcpAuthProvider {
         return expirationDate;
     }
 
+    /**
+     * Zur Anmeldung gehören die Angaben über diese Ressource (RFC 9728) und, wenn eingeschaltet, die
+     * vermittelte Anmeldung unter /.well-known/... und /oauth/...
+     */
     @Override
-    public String getIssuer() {
-        return issuer;
+    public boolean handleOwnPath(String path, HttpServletRequest request, HttpServletResponse response,
+                                 McpServerAddress address) throws IOException {
+        if (path.startsWith(METADATA_PATH)) {
+            writeResourceMetadata(response, address);
+            return true;
+        }
+        if (path.startsWith("/.well-known/") || path.startsWith(OAuthRelay.PATH)) {
+            if (relay) {
+                oauthRelay.handle(path, request, response, address);
+            } else {
+                response.sendError(HttpServletResponse.SC_NOT_FOUND);
+            }
+            return true;
+        }
+        return false;
     }
 
+    /**
+     * Prüft das Zugriffstoken des Requests. Ohne gültiges Token antwortet der Server mit 401 und nennt
+     * dem Client, wo die Angaben zur Anmeldung stehen.
+     */
     @Override
-    public List<String> getAudiences() {
-        // Token im Format 2 tragen die Client-ID, ältere die Anwendungs-ID-URI.
-        return List.of(clientId, "api://" + clientId);
+    public String authenticate(HttpServletRequest request, HttpServletResponse response, McpServerAddress address)
+            throws IOException {
+        String header = request.getHeader("Authorization");
+        String problem = "no access token";
+        if (header != null && header.regionMatches(true, 0, "Bearer ", 0, 7)) {
+            try {
+                return verifier.userOf(header.substring(7).trim());
+            } catch (TokenVerifier.Rejected e) {
+                problem = e.getMessage();
+                Dux.hl("mcpme: " + problem);
+            }
+        }
+        response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+        response.setHeader("WWW-Authenticate", "Bearer resource_metadata=\"" + address.baseUrl() + METADATA_PATH
+                + "\"" + (header == null ? "" : ", error=\"invalid_token\""));
+        response.setContentType("text/plain");
+        response.getWriter().write("Sign-in required: " + problem);
+        return null;
     }
 
-    @Override
-    public String getScope() {
-        return scope;
+    /** Angaben für Clients nach RFC 9728: welche Ressource dies ist und wer die Token dafür ausstellt. */
+    private void writeResourceMetadata(HttpServletResponse response, McpServerAddress address) throws IOException {
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        metadata.put("resource", address.mcpUrl());
+        metadata.put("authorization_servers", List.of(relay ? address.baseUrl() : issuer));
+        metadata.put("scopes_supported", List.of(scope));
+        metadata.put("bearer_methods_supported", List.of("header"));
+        response.setContentType("application/json");
+        response.getWriter().write(McpJsonDefaults.getMapper().writeValueAsString(metadata));
     }
 
-    @Override
-    public boolean isRelay() {
-        return relay;
-    }
-
-    @Override
-    public String retrieveUser(String accessToken, Map<String, Object> claims) throws IOException {
+    /**
+     * Der Benutzername der Anwendung für ein geprüftes Token.
+     *
+     * @param accessToken das Token, wie der Client es geschickt hat
+     * @param claims      seine geprüften Angaben
+     */
+    private String retrieveUser(String accessToken, Map<String, Object> claims) throws IOException {
         if (userInfoEndpoint.isEmpty()) {
             Object value = claims.get(usernameField);
             if (!(value instanceof String name) || name.isBlank()) {
@@ -160,6 +225,6 @@ public class EntraIdMcpAuth implements IMcpAuthProvider {
 
     @Override
     public String toString() {
-        return getAuthProviderName() + " " + issuer;
+        return getName() + " " + issuer;
     }
 }

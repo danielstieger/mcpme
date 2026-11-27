@@ -23,6 +23,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BiFunction;
 
 /**
  * Die aktuelle Seite eines offenen Commands, wie der Agent sie sieht: Formulare mit Feldern, Tabellen,
@@ -308,8 +309,11 @@ public class PageView {
     /**
      * @param maxRows    Obergrenze der Zeilen je Tabelle
      * @param showFolded gefaltete Spalten liefern
+     * @param fileInfo   liefert zu Kennung und Feld eines Upload- oder Bildfelds, was der Agent zum Hochladen
+     *                   beziehungsweise Ansehen braucht; die Einträge kommen ins Feld
      */
-    public void describeInto(Map<String, Object> state, int maxRows, boolean showFolded, boolean mustCompleteFirst) {
+    public void describeInto(Map<String, Object> state, int maxRows, boolean showFolded, boolean mustCompleteFirst,
+                             BiFunction<String, McpEditor, Map<String, Object>> fileInfo) {
         ICommandContainer container = ui.getContainer();
 
         Map<String, Object> command = new LinkedHashMap<>();
@@ -374,7 +378,7 @@ public class PageView {
             putIfText(form, "group", info.group);
             List<Map<String, Object>> fieldList = new ArrayList<>();
             for (int i = 0; i < info.editors.size(); i++) {
-                fieldList.add(describeField(info.fieldIds.get(i), info.editors.get(i)));
+                fieldList.add(describeField(info.fieldIds.get(i), info.editors.get(i), fileInfo));
             }
             form.put("fields", fieldList);
             formList.add(form);
@@ -420,7 +424,8 @@ public class PageView {
         state.put("cancelable", isCancelable());
     }
 
-    private Map<String, Object> describeField(String id, McpEditor editor) {
+    private Map<String, Object> describeField(String id, McpEditor editor,
+                                              BiFunction<String, McpEditor, Map<String, Object>> fileInfo) {
         Map<String, Object> field = new LinkedHashMap<>();
         field.put("field", id);
         field.put("label", editor.getLabelText());
@@ -449,8 +454,10 @@ public class PageView {
         boolean editable = editor.isEnabled() && editor.getKind() != McpEditor.Kind.IMAGE
                 && editor.getKind() != McpEditor.Kind.UPLOAD;
         field.put("editable", editable);
-        if (editor.getKind() == McpEditor.Kind.UPLOAD) {
-            field.put("note", "Files cannot be uploaded through this server; the person uploads them in the browser application.");
+        if (editor.getKind() == McpEditor.Kind.UPLOAD || editor.getKind() == McpEditor.Kind.IMAGE) {
+            // Upload: Eine Datei kommt nicht über set_fields, sondern über HTTP an die Adresse, die hier steht.
+            // Bild: Adresse des Bildes und der Hinweis auf get_image.
+            field.putAll(fileInfo.apply(id, editor));
         }
         if (editable && editor.isIssuesUpdate()) {
             field.put("refreshesPage", true);

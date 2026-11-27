@@ -69,37 +69,50 @@ war {
     archiveFileName = "mcpme.war"
 }
 
-// ---- Testanwendung simpleone -------------------------------------------------------------------
-// Baut ein vollständiges WAR: mcpme + Runtime + generierte Klassen von simpleone.
-// Die Spring-Konfiguration kommt aus dem Modell von simpleone (OFXConfig "McpConfig").
+// ---- Anwendungen -------------------------------------------------------------------------------
+// Je Anwendung ein vollständiges WAR: mcpme + Runtime + generierte Klassen der Anwendung. Die
+// Spring-Konfiguration kommt aus dem Modell der Anwendung (eine OFXConfig mit der McpAppFactory).
+// gradle.properties nennt die Anwendungen unter "apps" und je Anwendung <name>Classes, <name>Config
+// und <name>AppClass. Der Name ist zugleich der Pfad im Tomcat: http://<host>:<port>/<name>/mcp
 
-def simpleoneBuild = layout.buildDirectory.dir('simpleone')
+def appNames = (findProperty('apps') ?: '').split(',').collect { it.trim() }.findAll { it }
 
-tasks.register('simpleoneWebXml', Copy) {
-    from 'src/main/webapp/WEB-INF/web.xml'
-    into simpleoneBuild
-    // Die Werte gehören zu den Eingaben, sonst bemerkt Gradle einen Wechsel der Konfiguration nicht.
-    inputs.property('config', simpleoneConfig)
-    inputs.property('appClass', simpleoneAppClass)
-    filter { String line ->
-        line.replace('APPLICATION_CONFIG', simpleoneConfig).replace('APPLICATION_FQNAME', simpleoneAppClass)
+appNames.each { String app ->
+    def appClasses = property("${app}Classes")
+    def appConfig = property("${app}Config")
+    def appClass = property("${app}AppClass")
+    def appBuild = layout.buildDirectory.dir(app)
+
+    tasks.register("${app}WebXml", Copy) {
+        from 'src/main/webapp/WEB-INF/web.xml'
+        into appBuild
+        // Die Werte gehören zu den Eingaben, sonst bemerkt Gradle einen Wechsel der Konfiguration nicht.
+        inputs.property('config', appConfig)
+        inputs.property('appClass', appClass)
+        filter { String line ->
+            line.replace('APPLICATION_CONFIG', appConfig).replace('APPLICATION_FQNAME', appClass)
+        }
+    }
+
+    tasks.register("${app}War", War) {
+        dependsOn 'classes', "${app}WebXml"
+        archiveFileName = "${app}.war"
+        destinationDirectory = layout.buildDirectory.dir('apps')
+        classpath = sourceSets.main.runtimeClasspath + configurations.appLibs + files(appClasses)
+        webXml = appBuild.map { it.file('web.xml') }.get().asFile
+        // src/main/webapp kommt über das War-Plugin von selbst dazu; dessen web.xml ist nur die Vorlage.
+        def template = file('src/main/webapp/WEB-INF/web.xml')
+        eachFile { if (it.file == template) { it.exclude() } }
+    }
+
+    // Ein einzelnes WAR in den lokalen Tomcat kopieren, zum Beispiel: ./gradlew deployFuhrpark
+    tasks.register("deploy${app.capitalize()}", Copy) {
+        from tasks.named("${app}War")
+        into "${tomcatHome}/webapps"
     }
 }
 
-tasks.register('simpleoneWar', War) {
-    dependsOn 'classes', 'simpleoneWebXml'
-    archiveFileName = 'simpleone.war'
-    destinationDirectory = layout.buildDirectory.dir('apps')
-    classpath = sourceSets.main.runtimeClasspath + configurations.appLibs + files(simpleoneClasses)
-    webXml = simpleoneBuild.map { it.file('web.xml') }.get().asFile
-    // src/main/webapp kommt über das War-Plugin von selbst dazu; dessen web.xml ist nur die Vorlage.
-    def template = file('src/main/webapp/WEB-INF/web.xml')
-    eachFile { if (it.file == template) { it.exclude() } }
-}
-
-// WAR der Testanwendung in den lokalen Tomcat 11 kopieren (tomcatHome in gradle.properties).
-// Endpunkt danach: http://localhost:8180/simpleone/mcp
-tasks.register('deploy', Copy) {
-    from tasks.named('simpleoneWar')
-    into "${tomcatHome}/webapps"
+// Alle WARs in den lokalen Tomcat 11 kopieren (tomcatHome in gradle.properties).
+tasks.register('deploy') {
+    dependsOn appNames.collect { "deploy${it.capitalize()}" }
 }

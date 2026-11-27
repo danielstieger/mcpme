@@ -21,6 +21,7 @@ public final class ToolCatalog {
     public static final String START_COMMAND = "start_command";
     public static final String GET_STATE = "get_state";
     public static final String GET_ROWS = "get_rows";
+    public static final String GET_IMAGE = "get_image";
     public static final String SET_FIELDS = "set_fields";
     public static final String SELECT_ROWS = "select_rows";
     public static final String CONCLUDE = "conclude";
@@ -35,7 +36,10 @@ public final class ToolCatalog {
 
         tools.add(tool(GET_OVERVIEW, "Get overview",
                 "Returns the entry points of the application: the commands that can be started right now, "
-                        + "with their current labels, and the commands that are already open. Call this first.",
+                        + "with their current labels, and the commands that are already open. Call this first. "
+                        + "Open commands and the active command belong to the connection, not to the caller: "
+                        + "subagents on the same connection share them, so only one agent at a time should "
+                        + "operate the application.",
                 readOnly(),
                 schema(props(), List.of())));
 
@@ -80,7 +84,10 @@ public final class ToolCatalog {
                         + "A table shows its first rows and its selected rows; 'rowCount' is the total, "
                         + "get_rows returns the others. 'documents' lists what the application handed over "
                         + "to open during the call: PDF documents and links, each with a URL to fetch. "
-                        + "'charts' holds the data of the charts on the page.",
+                        + "'charts' holds the data of the charts on the page. "
+                        + "A field of kind 'file' takes a file: it is not set with set_fields; send the file "
+                        + "over HTTP to the url in the field's 'upload' entry. A field of kind 'image' shows "
+                        + "a picture; get_image returns it.",
                 readOnly(),
                 schema(props(), List.of())));
 
@@ -95,6 +102,15 @@ public final class ToolCatalog {
                         "to", integer("Last position of the range (inclusive)."),
                         "search", string("Text to search for in the cell texts.")),
                         List.of("table"))));
+
+        tools.add(tool(GET_IMAGE, "Get image",
+                "Returns the picture of an image field (kind 'image') of the active command's page as image "
+                        + "content, so that you can look at it, for example to describe or classify it. "
+                        + "Large pictures are scaled down.",
+                readOnly(),
+                schema(props(
+                        "field", string("Identifier of the image field.")),
+                        List.of("field"))));
 
         tools.add(tool(SET_FIELDS, "Set fields",
                 "Sets values of form fields of the active command. Values are given as text in the format "

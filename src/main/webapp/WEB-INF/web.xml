@@ -34,6 +34,8 @@
         <url-pattern>/.well-known/*</url-pattern>
         <!-- Vermittelte Anmeldung (Einstellung OAuthRelay) -->
         <url-pattern>/oauth/*</url-pattern>
+        <!-- Dateien für Upload-Felder; die Adresse steht im Zustand des Felds -->
+        <url-pattern>/upload/*</url-pattern>
     </servlet-mapping>
 
 </web-app>

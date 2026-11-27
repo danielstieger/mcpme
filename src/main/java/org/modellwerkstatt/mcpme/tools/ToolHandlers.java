@@ -8,12 +8,15 @@ import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
 import org.modellwerkstatt.dataux.runtime.telemetrics.Dux;
 import org.modellwerkstatt.mcpme.ToolCatalog;
 import org.modellwerkstatt.mcpme.core.AppInstance;
+import org.modellwerkstatt.mcpme.core.ImageStore;
 import org.modellwerkstatt.mcpme.core.McpApplication;
 
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.util.ArrayList;
+import java.util.Base64;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -51,6 +54,8 @@ public class ToolHandlers {
                 case ToolCatalog.GET_ROWS:
                     return result(instance.rows((String) args.get("table"), integer(args, "from"), integer(args, "to"),
                             (String) args.get("search")));
+                case ToolCatalog.GET_IMAGE:
+                    return image((String) args.get("field"), instance.image((String) args.get("field")));
                 case ToolCatalog.SELECT_ROWS:
                     return result(instance.selectRows((String) args.get("table"), positions(args.get("rows"))));
                 case ToolCatalog.SWITCH_COMMAND:
@@ -134,6 +139,25 @@ public class ToolHandlers {
                 .structuredContent(outcome.state)
                 .addTextContent(McpJsonDefaults.getMapper().writeValueAsString(outcome.state))
                 .isError(outcome.error)
+                .build();
+    }
+
+    /** Das Bild als Bildinhalt, davor ein Text, der sagt, was es ist. */
+    private static CallToolResult image(String field, ImageStore.Image image) throws IOException {
+        Map<String, Object> about = new LinkedHashMap<>();
+        about.put("field", field);
+        about.put("file", image.fileName());
+        if (image.width() > 0) {
+            about.put("width", image.width());
+            about.put("height", image.height());
+        }
+        if (image.scaledDown()) {
+            about.put("note", "Scaled down; the stored picture is larger.");
+        }
+        return CallToolResult.builder()
+                .addTextContent(McpJsonDefaults.getMapper().writeValueAsString(about))
+                .addContent(McpSchema.ImageContent.builder(
+                        Base64.getEncoder().encodeToString(image.data()), image.mimeType()).build())
                 .build();
     }
 

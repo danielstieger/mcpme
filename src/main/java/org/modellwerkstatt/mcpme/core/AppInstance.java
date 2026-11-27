@@ -24,9 +24,13 @@ import org.modellwerkstatt.objectflow.runtime.MoVersion;
 import org.modellwerkstatt.objectflow.runtime.OFXConclusionInformation;
 import org.modellwerkstatt.objectflow.runtime.UserEnvironmentInformation;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -71,6 +75,15 @@ public class AppInstance {
         }
     }
 
+    /** Pfad innerhalb der Webanwendung, an den der Agent Dateien schickt; danach folgen Ticket und Dateiname. */
+    public static final String UPLOAD_PATH = "/upload";
+
+    /** Ein Upload-Feld der aktuellen Seite, für das eine Adresse zum Hochladen ausgegeben ist. */
+    private record UploadTarget(String fieldId, McpEditor editor) {
+    }
+
+    private static final SecureRandom RANDOM = new SecureRandom();
+
     private static final class DialogResult {
         final List<Map<String, Object>> messages = new ArrayList<>();
         boolean error;
@@ -84,6 +97,10 @@ public class AppInstance {
     private final ApplicationMDI application;
     private volatile long lastUsedMillis;
     private boolean shutDown;
+    /** Adresse der Webanwendung, wie der Client sie sieht; aus dem letzten Request der Session. */
+    private volatile String baseUrl;
+    /** Ausgegebene Adressen zum Hochladen: Ticket -> Feld. Ein Ticket gilt für einen Upload. */
+    private final Map<String, UploadTarget> uploadTickets = new LinkedHashMap<>();
 
     /**
      * Meldet die Person an und startet die Anwendung für sie.
@@ -130,6 +147,11 @@ public class AppInstance {
 
     public long getLastUsedMillis() {
         return lastUsedMillis;
+    }
+
+    /** @param baseUrl Adresse der Webanwendung ohne Schrägstrich am Ende, wie der Client sie sieht */
+    public void setBaseUrl(String baseUrl) {
+        this.baseUrl = baseUrl;
     }
 
     // ---- Werkzeuge: lesen ------------------------------------------------------------------------
@@ -432,6 +454,136 @@ public class AppInstance {
         return outcome(dialogs);
     }
 
+    // ---- Upload ----------------------------------------------------------------------------------
+
+    public synchronized boolean hasUploadTicket(String ticket) {
+        return uploadTickets.containsKey(ticket);
+    }
+
+    /**
+     * Nimmt eine Datei für ein Upload-Feld der aktuellen Seite entgegen, legt sie ab und trägt sie ins
+     * Feld ein. Das Ticket ist danach verbraucht, auch wenn die Ablage scheitert; der nächste Zustand
+     * nennt eine neue Adresse.
+     *
+     * @return Feld und neuer Wert
+     * @throws Refusal                  wenn das Ticket nicht mehr gilt
+     * @throws IllegalArgumentException wenn Dateiname oder Inhalt nicht verwendbar sind
+     */
+    public synchronized Map<String, Object> upload(String ticket, String fileName, InputStream content)
+            throws IOException {
+        touch();
+        UploadTarget target = uploadTickets.remove(ticket);
+        McpCommandUi active = mainWindow.getActiveCommandUi();
+        if (target == null || active == null || new PageView(active).field(target.fieldId()) != target.editor()
+                || !target.editor().isEnabled()) {
+            throw new Refusal("This upload address is no longer valid. Call get_state for a current one.");
+        }
+
+        String value = UploadStore.store(fileName, content, factory.getUploadFsLocationStore(),
+                factory.getUploadMaxSize());
+        target.editor().setValueFromAgent(value);
+        Dux.hl("mcpme: file '" + fileName + "' uploaded for field '" + target.fieldId() + "' in session " + sessionId);
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("field", target.fieldId());
+        result.put("value", value);
+        result.put("note", "The file is stored and set as the value of the field. "
+                + "A conclusion action of the page saves it with the other fields.");
+        return result;
+    }
+
+    /** Was der Agent für ein Upload- oder Bildfeld der aktuellen Seite zusätzlich braucht. */
+    private Map<String, Object> fileInfo(String fieldId, McpEditor editor) {
+        Map<String, Object> info = new LinkedHashMap<>();
+        if (editor.getKind() == McpEditor.Kind.UPLOAD) {
+            Map<String, Object> upload = editor.isEnabled() ? uploadInfo(fieldId, editor) : null;
+            if (upload != null) {
+                info.put("upload", upload);
+            }
+        } else if (editor.getKind() == McpEditor.Kind.IMAGE && !editor.valueForAgent().isBlank()) {
+            String value = editor.valueForAgent().trim();
+            if (isAddress(value)) {
+                info.put("url", value);
+            } else {
+                if (hasText(factory.getUploadLocationRetrieve())) {
+                    String prefix = factory.getUploadLocationRetrieve();
+                    info.put("url", prefix + (prefix.endsWith("/") ? "" : "/") + value);
+                }
+                if (hasText(factory.getUploadFsLocationStore())) {
+                    info.put("note", "Call get_image with this field to look at the picture.");
+                }
+            }
+        }
+        return info;
+    }
+
+    private static boolean isAddress(String value) {
+        return value.startsWith("http://") || value.startsWith("https://");
+    }
+
+    private static boolean hasText(String value) {
+        return value != null && !value.isBlank();
+    }
+
+    /**
+     * Das Bild eines Bildfelds der aktuellen Seite, gelesen aus dem Verzeichnis der hochgeladenen Dateien.
+     * Ändert nichts.
+     */
+    public synchronized ImageStore.Image image(String fieldId) throws IOException {
+        touch();
+        PageView page = activePage();
+        McpEditor editor = page.field(fieldId);
+        if (editor == null) {
+            throw new Refusal("The current page has no field '" + fieldId + "'. Fields: " + page.fieldIds());
+        }
+        if (editor.getKind() != McpEditor.Kind.IMAGE) {
+            throw new Refusal("The field '" + fieldId + "' is not an image field (kind 'image').");
+        }
+        String value = editor.valueForAgent().trim();
+        if (value.isEmpty()) {
+            throw new Refusal("The field '" + fieldId + "' has no picture.");
+        }
+        if (isAddress(value)) {
+            throw new Refusal("The picture of the field '" + fieldId + "' is not in the server's file store. "
+                    + "Fetch it from its address: " + value);
+        }
+        if (!hasText(factory.getUploadFsLocationStore())) {
+            throw new Refusal("This server has no file store configured, so it cannot return pictures.");
+        }
+        try {
+            return ImageStore.load(value, factory.getUploadFsLocationStore());
+        } catch (IllegalArgumentException e) {
+            throw new Refusal(e.getMessage());
+        }
+    }
+
+    /** Die Angaben zum Hochladen für ein Upload-Feld der aktuellen Seite; je Feld ein Ticket, bis es verbraucht ist. */
+    private Map<String, Object> uploadInfo(String fieldId, McpEditor editor) {
+        if (baseUrl == null) {
+            return null;
+        }
+        String ticket = null;
+        for (Map.Entry<String, UploadTarget> entry : uploadTickets.entrySet()) {
+            if (entry.getValue().editor() == editor) {
+                ticket = entry.getKey();
+            }
+        }
+        if (ticket == null) {
+            byte[] random = new byte[24];
+            RANDOM.nextBytes(random);
+            ticket = Base64.getUrlEncoder().withoutPadding().encodeToString(random);
+            uploadTickets.put(ticket, new UploadTarget(fieldId, editor));
+        }
+        String url = baseUrl + UPLOAD_PATH + "/" + ticket + "/";
+        Map<String, Object> upload = new LinkedHashMap<>();
+        upload.put("url", url);
+        upload.put("maxBytes", factory.getUploadMaxSize());
+        upload.put("howTo", "Send the file as the body of an HTTP PUT to this url followed by the file name, "
+                + "for example: curl -T <file> '" + url + "'. The file name becomes the value of this field. "
+                + "The url works once; the state shows a new one afterwards.");
+        return upload;
+    }
+
     // ---- Ende ------------------------------------------------------------------------------------
 
     /** Beendet alle offenen Commands ohne Rückfrage und fährt die Instanz herunter. */
@@ -466,10 +618,14 @@ public class AppInstance {
 
         McpCommandUi active = mainWindow.getActiveCommandUi();
         if (active == null) {
+            uploadTickets.clear();
             state.put("note", "No command is open. Call get_overview to see what can be started.");
         } else {
-            new PageView(active).describeInto(state, factory.getMaxRowsPerTable(), factory.isShowFolded(),
-                    mainWindow.isBlockedByActiveCommand());
+            PageView page = new PageView(active);
+            // Adressen zum Hochladen gelten nur für Felder der Seite, die der Agent jetzt sieht.
+            uploadTickets.values().removeIf(target -> page.field(target.fieldId()) != target.editor());
+            page.describeInto(state, factory.getMaxRowsPerTable(), factory.isShowFolded(),
+                    mainWindow.isBlockedByActiveCommand(), this::fileInfo);
         }
         return new Outcome(state, dialogs.error);
     }
@@ -549,7 +705,11 @@ public class AppInstance {
             if (editor == null) {
                 throw new Refusal("The current page has no field '" + value.getKey() + "'. Fields: " + page.fieldIds());
             }
-            if (!editor.isEnabled() || editor.getKind() == McpEditor.Kind.IMAGE || editor.getKind() == McpEditor.Kind.UPLOAD) {
+            if (editor.isEnabled() && editor.getKind() == McpEditor.Kind.UPLOAD) {
+                throw new Refusal("The field '" + value.getKey() + "' takes a file. Send the file to the url in the "
+                        + "field's 'upload' entry (see get_state); that sets the value.");
+            }
+            if (!editor.isEnabled() || editor.getKind() == McpEditor.Kind.IMAGE) {
                 throw new Refusal("The field '" + value.getKey() + "' is not editable.");
             }
             String text = value.getValue() == null ? "" : String.valueOf(value.getValue());

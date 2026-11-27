@@ -40,7 +40,6 @@ public class McpAppFactory extends BaseUiFactory implements IToolkit_UiFactory {
     private boolean showFolded = true;
     private int maxRowsPerTable = 20;
     private int maxOpenCommands = 5;
-    private String fixedUser = null;
     private String platformName = IOFXCoreReporter.MoWarePlatform.MOWARE_TURKU.name();
     private int sessionIdleMinutes = 60;
     private String publicUrl = null;
@@ -74,15 +73,6 @@ public class McpAppFactory extends BaseUiFactory implements IToolkit_UiFactory {
 
     public void setMaxOpenCommands(int maxOpenCommands) {
         this.maxOpenCommands = maxOpenCommands;
-    }
-
-    /** Anmeldung ohne OAuth mit diesem Benutzernamen; nur für Entwicklung und Tests. null = aus. */
-    public String getFixedUser() {
-        return fixedUser;
-    }
-
-    public void setFixedUser(String fixedUser) {
-        this.fixedUser = (fixedUser == null || fixedUser.isBlank()) ? null : fixedUser.trim();
     }
 
     /** Als welche Plattform der Server gegenüber der Runtime auftritt; Vorgabe wie turkuforms. */
