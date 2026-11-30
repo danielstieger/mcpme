@@ -54,7 +54,10 @@ final class OAuthRelay {
                 metadata.put("response_types_supported", List.of("code"));
                 metadata.put("grant_types_supported", List.of("authorization_code", "refresh_token"));
                 metadata.put("code_challenge_methods_supported", List.of("S256"));
-                metadata.put("token_endpoint_auth_methods_supported", List.of("none"));
+                // "client_secret_post": für App-Registrierungen mit Geheimnis (Plattform „Web“). Der Client
+                // schickt es im Formular mit, das Relay reicht es wie alle Parameter weiter. Kein
+                // "client_secret_basic": den Authorization-Header reicht das Relay nicht weiter.
+                metadata.put("token_endpoint_auth_methods_supported", List.of("none", "client_secret_post"));
                 // Clients erreichen diese Angaben unter dem Pfad der Webanwendung nur als OpenID-Konfiguration
                 // und verlangen dann deren Pflichtangaben.
                 metadata.put("jwks_uri", issuer.get("jwks_uri"));

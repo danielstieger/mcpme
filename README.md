@@ -124,6 +124,9 @@ Two things to know when using Entra ID:
 
 - Entra ID has no dynamic client registration. The MCP client needs a registered client id, for
   example `claude mcp add --transport http --client-id <id> --callback-port <port> ...`.
+  If the app registration requires a secret (a confidential client, otherwise Entra ID answers
+  `AADSTS7000218`), add `--client-secret`. The relay passes the secret on with the token request.
+  One app registration can then serve as both the server and the client.
 - Entra ID rejects the `resource` parameter MCP clients send unless it matches the application id
   URI. With `Relay` switched on, which is the default, McpME passes sign-in and token requests on
   to Entra ID without it.
