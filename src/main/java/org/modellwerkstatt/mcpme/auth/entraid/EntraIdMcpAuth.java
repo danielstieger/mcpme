@@ -142,7 +142,7 @@ public class EntraIdMcpAuth implements IMcpAuth {
                 return verifier.userOf(header.substring(7).trim());
             } catch (TokenVerifier.Rejected e) {
                 problem = e.getMessage();
-                Dux.hl("mcpme: " + problem);
+                Dux.hl(problem);
             }
         }
         response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);

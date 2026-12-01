@@ -80,7 +80,7 @@ final class OAuthRelay {
                                 .build(),
                         HttpResponse.BodyHandlers.ofString());
                 if (answer.statusCode() != 200) {
-                    Dux.hl("mcpme: issuer refused the token request: " + answer.statusCode() + " " + answer.body());
+                    Dux.hl("issuer refused the token request: " + answer.statusCode() + " " + answer.body());
                 }
                 response.setStatus(answer.statusCode());
                 response.setContentType("application/json");
@@ -93,7 +93,7 @@ final class OAuthRelay {
         } catch (IOException e) {
             throw e;
         } catch (Exception e) {
-            Dux.hl("mcpme: relaying the sign-in failed: " + e);
+            Dux.hl("relaying the sign-in failed: " + e);
             response.sendError(HttpServletResponse.SC_BAD_GATEWAY, "The issuer could not be reached.");
         }
     }

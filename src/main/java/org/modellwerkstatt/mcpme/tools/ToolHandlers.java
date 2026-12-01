@@ -42,8 +42,8 @@ public class ToolHandlers {
         }
         long start = System.currentTimeMillis();
         CallToolResult result = dispatch(exchange, request);
-        Dux.hl("mcpme: " + exchange.sessionId() + " > " + request.name() + " " + traceJson(request.arguments())
-                + "\nmcpme: " + exchange.sessionId() + " < " + (System.currentTimeMillis() - start) + " ms "
+        Dux.hl(exchange.sessionId() + " > " + request.name() + " " + traceJson(request.arguments())
+                + "\n" + exchange.sessionId() + " < " + (System.currentTimeMillis() - start) + " ms "
                 + (Boolean.TRUE.equals(result.isError()) ? "ERROR " : "") + traceText(result));
         return result;
     }
@@ -123,7 +123,7 @@ public class ToolHandlers {
             // Unerwartet: vollständig ins Protokoll, knapp an den Agenten.
             StringWriter trace = new StringWriter();
             e.printStackTrace(new PrintWriter(trace));
-            Dux.hl("mcpme: tool '" + tool + "' failed in session " + exchange.sessionId() + "\n" + trace);
+            Dux.hl("tool '" + tool + "' failed in session " + exchange.sessionId() + "\n" + trace);
             return error("Tool '" + tool + "' failed: " + e.getClass().getSimpleName()
                     + (e.getMessage() == null ? "" : " - " + e.getMessage()));
         }

@@ -57,7 +57,7 @@ public class McpAppLoader {
         if (System.getProperty("MOWARE_APP_PROPPATH") == null && System.getenv("MOWARE_APP_PROPPATH") == null) {
             String fallback = System.getProperty("catalina.base", System.getProperty("user.home")) + "/conf";
             System.setProperty("MOWARE_APP_PROPPATH", fallback);
-            Dux.hl("mcpme: MOWARE_APP_PROPPATH is not set, using " + fallback);
+            Dux.hl("MOWARE_APP_PROPPATH is not set, using " + fallback);
         }
 
         jmxRegistration = new AppJmxRegistration(applicationFqName,
@@ -95,7 +95,7 @@ public class McpAppLoader {
         });
         sweeper.scheduleWithFixedDelay(this::closeIdleInstances, 1, 1, TimeUnit.MINUTES);
 
-        Dux.hl("mcpme: " + nameAndVersion + " (" + applicationFqName + ") ready on " + contextPath);
+        Dux.hl(nameAndVersion + " (" + applicationFqName + ") ready on " + contextPath);
     }
 
     public McpAppFactory getFactory() {
@@ -173,7 +173,7 @@ public class McpAppLoader {
         long now = System.currentTimeMillis();
         for (AppInstance instance : new ArrayList<>(instances.values())) {
             if (now - instance.getLastUsedMillis() > idleLimit) {
-                Dux.hl("mcpme: session " + instance.getSessionId() + " idle for more than "
+                Dux.hl("session " + instance.getSessionId() + " idle for more than "
                         + factory.getSessionIdleMinutes() + " minutes");
                 closeInstance(instance.getSessionId());
             }
@@ -191,23 +191,23 @@ public class McpAppLoader {
         try {
             factory.getEventBus().close();
         } catch (RuntimeException e) {
-            Dux.hl("mcpme: closing the event bus failed: " + e);
+            Dux.hl("closing the event bus failed: " + e);
         }
         try {
             jmxRegistration.gcClean();
         } catch (RuntimeException e) {
-            Dux.hl("mcpme: unregistering telemetrics failed: " + e);
+            Dux.hl("unregistering telemetrics failed: " + e);
         }
         // Schließt auch die DataSource, sofern die Konfiguration eine destroy-method nennt.
         springContext.close();
-        Dux.hl("mcpme: " + applicationFqName + " stopped");
+        Dux.hl(applicationFqName + " stopped");
     }
 
     private static void shutdownQuietly(AppInstance instance) {
         try {
             instance.shutdown();
         } catch (RuntimeException e) {
-            Dux.hl("mcpme: shutting down session " + instance.getSessionId() + " failed: " + e);
+            Dux.hl("shutting down session " + instance.getSessionId() + " failed: " + e);
         }
     }
 

@@ -67,11 +67,11 @@ public class McpmeServlet extends HttpServlet {
                 application = new McpAppLoader(xmlConfigFile, applicationFqName,
                         config.getServletContext().getRealPath("/"), contextPath);
             } else {
-                Dux.hl("mcpme: no application configured (xmlConfigFile / applicationFqName), tools will refuse.");
+                Dux.hl("no application configured (xmlConfigFile / applicationFqName), tools will refuse.");
             }
         } catch (Exception e) {
             log("mcpme: starting the application failed", e);
-            Dux.hl("mcpme: starting the application failed: " + e);
+            Dux.hl("starting the application failed: " + e);
             throw new UnavailableException("mcpme unavailable: " + e.getClass().getSimpleName() + " " + e.getMessage());
         }
 
@@ -82,10 +82,10 @@ public class McpmeServlet extends HttpServlet {
                         + "(sign-in through Entra ID) or DemoMcpAuth (fixed user, for development) to the "
                         + "configuration.");
             }
-            Dux.hl("mcpme: sign-in through " + auth);
+            Dux.hl("sign-in through " + auth);
             LocalDate expires = auth.getNullOrCredentialExpirationDate();
             if (expires != null && !expires.isAfter(new LocalDate().plusDays(30))) {
-                Dux.hl("mcpme: WARNING - credentials for " + auth + " will expire at " + expires + "!");
+                Dux.hl("WARNING - credentials for " + auth + " will expire at " + expires + "!");
                 log("mcpme: credentials for " + auth + " will expire at " + expires);
             }
         }
@@ -201,7 +201,7 @@ public class McpmeServlet extends HttpServlet {
         //    Der allererste Request (initialize) hat noch keine Session.
         String session = request.getHeader(SESSION_HEADER);
         if (session != null && !application.bindUser(session, user, address.baseUrl())) {
-            Dux.hl("mcpme: session " + session + " used by another person (" + user + ")");
+            Dux.hl("session " + session + " used by another person (" + user + ")");
             response.sendError(HttpServletResponse.SC_FORBIDDEN, "This session belongs to another person.");
             return;
         }
@@ -268,7 +268,7 @@ public class McpmeServlet extends HttpServlet {
             uploadAnswer(response, HttpServletResponse.SC_REQUEST_ENTITY_TOO_LARGE,
                     e.getMessage() + " Call get_state for a new upload address.");
         } catch (IOException e) {
-            Dux.hl("mcpme: storing the uploaded file '" + fileName + "' failed: " + e);
+            Dux.hl("storing the uploaded file '" + fileName + "' failed: " + e);
             uploadAnswer(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR,
                     "The server could not store the file. Call get_state for a new upload address.");
         }

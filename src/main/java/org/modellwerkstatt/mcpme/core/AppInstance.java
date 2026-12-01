@@ -137,7 +137,7 @@ public class AppInstance {
             shutDown = true;
             throw new IllegalStateException("Application start failed: " + start.messages);
         }
-        Dux.hl("mcpme: application started for user '" + userEnv.getUserName() + "' in session " + sessionId
+        Dux.hl("application started for user '" + userEnv.getUserName() + "' in session " + sessionId
                 + " (" + harness + ")");
     }
 
@@ -482,7 +482,7 @@ public class AppInstance {
         String value = UploadStore.store(fileName, content, factory.getUploadFsLocationStore(),
                 factory.getUploadMaxSize());
         target.editor().setValueFromAgent(value);
-        Dux.hl("mcpme: file '" + fileName + "' uploaded for field '" + target.fieldId() + "' in session " + sessionId);
+        Dux.hl("file '" + fileName + "' uploaded for field '" + target.fieldId() + "' in session " + sessionId);
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("field", target.fieldId());
@@ -599,7 +599,7 @@ public class AppInstance {
         } finally {
             userEnv.gcClean();
         }
-        Dux.hl("mcpme: application instance of session " + sessionId + " shut down");
+        Dux.hl("application instance of session " + sessionId + " shut down");
     }
 
     // ---- Zustand ---------------------------------------------------------------------------------
