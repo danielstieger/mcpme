@@ -231,6 +231,7 @@ Die AppFactory des Servers ist eine Spring-Bean der Anwendungskonfiguration, wie
 | Zeilen je Tabelle (`MaxRowsPerTable`) | `20` | Obergrenze der Zeilen je Tabelle in einem Ergebnis und je `get_rows` |
 | Offene Commands | `5` | Obergrenze gleichzeitig offener Commands je Session |
 | Fester Benutzer | aus | Anmeldung ohne OAuth, nur für Entwicklung und Tests |
+| `TraceCalls` | `false` | Jeden Werkzeugaufruf mit Argumenten und gekürzter Antwort ins `mcpme.log` schreiben |
 
 Dazu kommt die Druckfabrik des Servers als eigene Bean, mit denselben Angaben wie die von turkuforms: Ausgabeverzeichnis und HTTP-Pfad, unter dem es ausgeliefert wird. Den Adresspräfix für Bilder liefert die vorhandene Einstellung `UploadLocationRetrieve`.
 

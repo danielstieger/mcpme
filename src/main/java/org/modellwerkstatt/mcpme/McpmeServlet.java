@@ -17,7 +17,7 @@ import org.joda.time.LocalDate;
 import org.modellwerkstatt.mcpme.auth.IMcpAuth;
 import org.modellwerkstatt.mcpme.auth.McpServerAddress;
 import org.modellwerkstatt.mcpme.core.AppInstance;
-import org.modellwerkstatt.mcpme.core.McpApplication;
+import org.modellwerkstatt.mcpme.core.McpAppLoader;
 import org.modellwerkstatt.mcpme.core.UploadStore;
 import org.modellwerkstatt.mcpme.tools.ToolHandlers;
 
@@ -49,7 +49,7 @@ public class McpmeServlet extends HttpServlet {
 
     private HttpServletStreamableServerTransportProvider transport;
     private McpSyncServer mcpServer;
-    private McpApplication application;
+    private McpAppLoader application;
     /** Die Anmeldung aus der Konfiguration der Anwendung; null nur, wenn keine Anwendung konfiguriert ist. */
     private IMcpAuth auth;
 
@@ -58,13 +58,13 @@ public class McpmeServlet extends HttpServlet {
         super.init(config);
         String contextPath = config.getServletContext().getContextPath();
 
-        Dux.init(logFile());
+        Dux.init("/home/rocketdan/mcpsrv.log");
 
         try {
             String xmlConfigFile = param(config, "xmlConfigFile");
             String applicationFqName = param(config, "applicationFqName");
             if (xmlConfigFile != null && applicationFqName != null) {
-                application = new McpApplication(xmlConfigFile, applicationFqName,
+                application = new McpAppLoader(xmlConfigFile, applicationFqName,
                         config.getServletContext().getRealPath("/"), contextPath);
             } else {
                 Dux.hl("mcpme: no application configured (xmlConfigFile / applicationFqName), tools will refuse.");
@@ -331,10 +331,5 @@ public class McpmeServlet extends HttpServlet {
             return null;
         }
         return value.trim();
-    }
-
-    private static String logFile() {
-        String base = System.getProperty("catalina.base");
-        return (base == null ? System.getProperty("user.home") : base + "/logs") + "/mcpme.log";
     }
 }

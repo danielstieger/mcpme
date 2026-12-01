@@ -9,7 +9,7 @@ import org.modellwerkstatt.dataux.runtime.telemetrics.Dux;
 import org.modellwerkstatt.mcpme.ToolCatalog;
 import org.modellwerkstatt.mcpme.core.AppInstance;
 import org.modellwerkstatt.mcpme.core.ImageStore;
-import org.modellwerkstatt.mcpme.core.McpApplication;
+import org.modellwerkstatt.mcpme.core.McpAppLoader;
 
 import java.io.IOException;
 import java.io.PrintWriter;
@@ -26,14 +26,57 @@ import java.util.Map;
  */
 public class ToolHandlers {
 
-    private final McpApplication application;
+    private final McpAppLoader application;
 
     /** @param application die gestartete Anwendung, oder null, wenn das WAR ohne Anwendung läuft */
-    public ToolHandlers(McpApplication application) {
+    public ToolHandlers(McpAppLoader application) {
         this.application = application;
     }
 
+    /** Längste Antwort, die TraceCalls vollständig ins Protokoll schreibt; ein Zustand hat leicht 25 KB. */
+    private static final int TRACE_MAX_CHARS = 2000;
+
     public CallToolResult call(McpSyncServerExchange exchange, CallToolRequest request) {
+        if (application == null || !application.getFactory().isTraceCalls()) {
+            return dispatch(exchange, request);
+        }
+        long start = System.currentTimeMillis();
+        CallToolResult result = dispatch(exchange, request);
+        Dux.hl("mcpme: " + exchange.sessionId() + " > " + request.name() + " " + traceJson(request.arguments())
+                + "\nmcpme: " + exchange.sessionId() + " < " + (System.currentTimeMillis() - start) + " ms "
+                + (Boolean.TRUE.equals(result.isError()) ? "ERROR " : "") + traceText(result));
+        return result;
+    }
+
+    private static String traceJson(Map<String, Object> arguments) {
+        try {
+            return McpJsonDefaults.getMapper().writeValueAsString(arguments == null ? Map.of() : arguments);
+        } catch (IOException e) {
+            return String.valueOf(arguments);
+        }
+    }
+
+    /** Die Textinhalte der Antwort, gekürzt; von Bildern nur der Typ, nicht die Daten. */
+    private static String traceText(CallToolResult result) {
+        StringBuilder text = new StringBuilder();
+        if (result.content() != null) {
+            for (McpSchema.Content content : result.content()) {
+                if (content instanceof McpSchema.TextContent part) {
+                    text.append(part.text());
+                } else if (content instanceof McpSchema.ImageContent image) {
+                    text.append(" [image ").append(image.mimeType()).append("]");
+                } else {
+                    text.append(" [").append(content.type()).append("]");
+                }
+            }
+        }
+        if (text.length() <= TRACE_MAX_CHARS) {
+            return text.toString();
+        }
+        return text.substring(0, TRACE_MAX_CHARS) + " ... (" + text.length() + " chars)";
+    }
+
+    private CallToolResult dispatch(McpSyncServerExchange exchange, CallToolRequest request) {
         String tool = request.name();
         try {
             if (application == null) {

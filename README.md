@@ -103,6 +103,7 @@ Settings of the application factory:
 | `ShowFolded` | `true` | Include fields and columns the user interface folds away |
 | `SessionIdleMinutes` | `60` | Idle time after which a session is closed |
 | `PublicUrl` | from the request | Address of the endpoint as clients see it |
+| `TraceCalls` | `false` | Write every tool call with its arguments and the shortened answer to `mcpme.log` |
 
 ## Sign-in
 

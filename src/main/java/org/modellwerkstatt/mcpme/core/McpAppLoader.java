@@ -24,7 +24,7 @@ import java.util.concurrent.TimeUnit;
  *
  * Der Start folgt TurkuServlet.servletInitialized() von turkuforms, ohne Vaadin.
  */
-public class McpApplication {
+public class McpAppLoader {
 
     private final String applicationFqName;
     private final String serverName;
@@ -47,7 +47,7 @@ public class McpApplication {
      * @param realPath          Verzeichnis der Webanwendung; trägt nach "##" die bereitgestellte Version
      * @param contextPath       Pfad der Webanwendung im Tomcat
      */
-    public McpApplication(String xmlConfigFile, String applicationFqName, String realPath, String contextPath)
+    public McpAppLoader(String xmlConfigFile, String applicationFqName, String realPath, String contextPath)
             throws Exception {
         this.applicationFqName = applicationFqName;
         this.serverName = System.getProperty("server.instancename", "local");

@@ -43,6 +43,7 @@ public class McpAppFactory extends BaseUiFactory implements IToolkit_UiFactory {
     private String platformName = IOFXCoreReporter.MoWarePlatform.MOWARE_TURKU.name();
     private int sessionIdleMinutes = 60;
     private String publicUrl = null;
+    private boolean traceCalls = false;
 
     public McpAppFactory() {
         super(MoWareTranslations.TranslationSelection.MAIN_TRANSLATIONS);
@@ -100,6 +101,15 @@ public class McpAppFactory extends BaseUiFactory implements IToolkit_UiFactory {
 
     public void setPublicUrl(String url) {
         this.publicUrl = blankToNull(url);
+    }
+
+    /** Jeden Werkzeugaufruf mit Argumenten und gekürzter Antwort ins mcpme.log schreiben. */
+    public boolean isTraceCalls() {
+        return traceCalls;
+    }
+
+    public void setTraceCalls(boolean traceCalls) {
+        this.traceCalls = traceCalls;
     }
 
     private static String blankToNull(String value) {
