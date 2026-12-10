@@ -85,30 +85,29 @@ public class ToolHandlers {
             AppInstance instance = application.instanceFor(exchange.sessionId(), harnessOf(exchange));
 
             Map<String, Object> args = request.arguments() == null ? Map.of() : request.arguments();
+            String handle = (String) args.get("handle");
             switch (tool) {
                 case ToolCatalog.GET_OVERVIEW:
                     return result(instance.overview());
                 case ToolCatalog.GET_STATE:
-                    return result(instance.state());
+                    return result(instance.state(handle));
                 case ToolCatalog.START_COMMAND:
                     return result(startCommand(instance, args));
                 case ToolCatalog.DESCRIBE_COMMAND:
                     return result(instance.describeCommand((String) args.get("command")));
                 case ToolCatalog.GET_ROWS:
-                    return result(instance.rows((String) args.get("table"), integer(args, "from"), integer(args, "to"),
+                    return result(instance.rows(handle, (String) args.get("table"), integer(args, "from"), integer(args, "to"),
                             (String) args.get("search")));
                 case ToolCatalog.GET_IMAGE:
-                    return image((String) args.get("field"), instance.image((String) args.get("field")));
+                    return image((String) args.get("field"), instance.image(handle, (String) args.get("field")));
                 case ToolCatalog.SELECT_ROWS:
-                    return result(instance.selectRows((String) args.get("table"), positions(args.get("rows"))));
-                case ToolCatalog.SWITCH_COMMAND:
-                    return result(instance.switchCommand((String) args.get("command")));
+                    return result(instance.selectRows(handle, (String) args.get("table"), positions(args.get("rows"))));
                 case ToolCatalog.SET_FIELDS:
-                    return result(instance.setFields(map(args, "fields")));
+                    return result(instance.setFields(handle, map(args, "fields")));
                 case ToolCatalog.CONCLUDE:
-                    return result(instance.conclude(((Number) args.get("action")).intValue(), map(args, "fields")));
+                    return result(instance.conclude(handle, (String) args.get("action"), map(args, "fields")));
                 case ToolCatalog.CANCEL_COMMAND:
-                    return result(instance.cancel(Boolean.TRUE.equals(args.get("discard_changes"))));
+                    return result(instance.cancel(handle, Boolean.TRUE.equals(args.get("discard_changes"))));
                 default:
                     return error("Tool '" + tool + "' is not implemented yet.");
             }
@@ -153,7 +152,7 @@ public class ToolHandlers {
         if (entry == null && label == null && command == null) {
             throw new AppInstance.Refusal("Name what to start: 'entry', 'label' or 'command'.");
         }
-        return instance.startFromContext(entry, label, command, (String) args.get("table"),
+        return instance.startFromContext((String) args.get("handle"), entry, label, command, (String) args.get("table"),
                 args.get("rows") == null ? null : positions(args.get("rows")));
     }
 

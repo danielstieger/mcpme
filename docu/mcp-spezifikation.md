@@ -25,7 +25,7 @@ Technisch ist der Server eine weitere Implementierung der Toolkit-Schnittstelle 
 | Command | Ein fachlicher Vorgang der Anwendung | `Command` |
 | Verfügbare Commands | Was sich jetzt starten lässt | Menüs und Tiles des `AppUI Module`s; Menüs der aktuellen Seite |
 | Offene Commands | Was gerade läuft | Laufende Command-Container |
-| Aktiver Command | Der offene Command, auf den die Werkzeuge wirken | Aktiver Tab beziehungsweise Prompt |
+| Handle | Kennung eines offenen Commands (`c1`, `c2`, …); jedes Werkzeug, das in einem Command arbeitet, nennt sie | Tab beziehungsweise Prompt |
 | Conclusion Action | Ein Schritt, der die aktuelle Seite abschließt oder weiterführt | Page Conclusion (in den Oberflächen die Buttons am unteren Rand) |
 
 Bewusst nicht verwendet: „Context“ (in MCP mehrfach belegt), „Session“ (die MCP-Session), „Task“ (lang laufende Requests in MCP). Die `Action` aus DataUX – ein Menüeintrag, der einen Command startet – heißt nach außen „Command“.
@@ -81,10 +81,16 @@ Stand der Recherche vom 2026-11-17, nicht erprobt.
 
 ### Mehrere offene Commands
 
-- Mehrere Commands können gleichzeitig offen sein; genau einer ist aktiv. Alle Werkzeuge wirken auf den aktiven.
-- Jedes Ergebnis nennt die offenen Commands (Handle, Titel, ungespeicherte Änderungen, aktiv) und beschreibt nur den aktiven im Detail.
-- Der Wechsel des aktiven Commands ist ein eigenes Werkzeug.
-- Ein Command, der einen anderen blockiert, erscheint dem Agenten als „muss zuerst abgeschlossen werden“: Der aktive Command trägt im Zustand `mustCompleteFirst: true`. Das gilt für einen Teilschritt innerhalb eines Commands (`GRAPH_EDIT_CMD`) und für einen exklusiven Command (`GRAPH_OWNER_CMD(modal)`). Solange es gilt, lehnen `start_command` (von der Startseite und direkt) und `switch_command` ab; es bleiben Conclusion Action und Abbrechen. Einen Teilschritt schließt `cancel_command` ohne `discard_changes`; die Runtime fragt dort nicht nach, die Eingaben sind verloren.
+- Mehrere Commands können gleichzeitig offen sein. Einen „aktiven“ Command gibt es für den Agenten nicht: Jedes Werkzeug, das in einem Command arbeitet, nennt dessen Handle (`handle`).
+  Den Tab-Wechsel in der Runtime macht der Server vor dem Aufruf selbst.
+- Aufrufe für verschiedene offene Commands können deshalb zusammen abgeschickt werden; der Server führt die Aufrufe einer Session nacheinander aus.
+- Ein unbekanntes Handle wird abgewiesen; die Meldung nennt die offenen Commands.
+- Jedes Ergebnis nennt die offenen Commands (Handle, Titel, ungespeicherte Änderungen) und beschreibt höchstens einen Command im Detail, mit seinem Handle unter `command`:
+  - einen Command, den der Aufruf geöffnet hat;
+  - sonst den angesprochenen, solange er offen ist;
+  - nach dem Ende eines Teilschritts den Command, aus dem er gestartet wurde, denn der hat sich geändert;
+  - nach dem Ende eines eigenständigen Commands keinen. Das Ergebnis enthält dann nur Meldungen, `openCommands` und einen Hinweis (`note`).
+- Ein Command, der einen anderen blockiert, erscheint dem Agenten als „muss zuerst abgeschlossen werden“: Er trägt im Zustand und in `openCommands` `mustCompleteFirst: true`. Das gilt für einen Teilschritt innerhalb eines Commands (`GRAPH_EDIT_CMD`) und für einen exklusiven Command (`GRAPH_OWNER_CMD(modal)`). Solange es gilt, nimmt der Server nur Aufrufe mit dessen Handle an; alle anderen und `start_command` von der Startseite oder direkt lehnt er mit einer Meldung ab, die das Handle nennt. Einen Teilschritt schließt `cancel_command` ohne `discard_changes`; die Runtime fragt dort nicht nach, die Eingaben sind verloren.
 - Höchstens fünf Commands sind gleichzeitig offen (einstellbar). Ist die Grenze erreicht, lehnt `start_command` mit einer Meldung ab, die die offenen Commands nennt. Offene Commands halten Schreib-Sessions und Sperren.
 
 Begründung: Nachschlagen während der Erfassung ist der Normalfall; Abbrechen würde Eingaben verwerfen.
@@ -138,8 +144,10 @@ Grundlage aus dem Modell: Ein Menüeintrag ist ein Command-Aufruf – der FQ-Nam
 
 ### Conclusion Actions
 
-- Jede Conclusion Action hat eine Kennung, die die Runtime liefert (`conclusionHashCode`) und unter der sie ausgelöst wird; turkuforms verfährt genauso.
-- Die Kennung ist innerhalb eines offenen Commands eindeutig und gilt, solange er offen ist. Sie gilt nicht über Sessions hinweg; in einem Skill lässt sich eine Conclusion Action deshalb nur über ihre Beschriftung benennen.
+- Jede Conclusion Action hat eine Kennung, die die Runtime liefert (`conclusionName`) und unter der sie ausgelöst wird; turkuforms verfährt genauso.
+- Die Kennung ist ein Text aus der Position auf der Seite und der Beschriftung, z. B. `CONC_1_Speichern___Schlie_en` oder `CONC_1_OK`.
+  Sie ist innerhalb einer Seite eindeutig und bei jedem Öffnen derselben Seite gleich, auch über Sessions hinweg.
+  Sie ändert sich, wenn sich Position oder Beschriftung ändern; die Beschriftung hängt von der Sprache der Session ab.
 - Zu jeder nennt das Ergebnis Kennung, Beschriftung, Icon-Namen, ob sie jetzt ausführbar ist und ob sie die Standardaktion der Seite ist (`GO/OK`).
 - Eine Conclusion Action hat eine lesbare Beschriftung oder, selten, nur ein Icon. Im zweiten Fall erschließt der Agent die Bedeutung aus dem Icon-Namen.
 - Nicht in der Liste stehen Abbrechen – das ist das Werkzeug `cancel_command`; ob es möglich ist, sagt `cancelable` – und die Aktualisierung (`SCAN/UPDATE`), die in den Oberflächen ebenfalls kein Button ist.
@@ -184,15 +192,14 @@ Der Satz ist klein, fest und für jede Anwendung gleich. Namen und Beschreibunge
 | --- | --- | --- | --- |
 | `get_overview` | – | Startseite: verfügbare Commands mit ihren aktuellen Beschriftungen, dazu die offenen Commands | nein |
 | `describe_command` | `command` (FQ-Name) | Beschreibungstext des Commands | nein |
-| `start_command` | eine von `entry` (Kennung des Eintrags), `label` (Beschriftung) oder `command` (FQ-Name); optional `params` (Liste) für den direkten Start über `command`; optional `table` und `rows` (erst auswählen, dann starten) | Startet aus dem Kontext oder direkt mit Werten; der gestartete Command wird aktiv | ja |
-| `get_state` | – | Zustand des aktiven Commands | nein |
-| `get_rows` | `table`; optional `from` und `to` (Positionen); optional `search` (Text) | Zeilen einer Tabelle: ein Bereich, die Treffer einer Textsuche, oder beides | nein |
-| `get_image` | `field` (Kennung eines Bildfelds) | Das Bild des Felds als Bildinhalt, verkleinert, wenn es groß ist | nein |
-| `set_fields` | `fields` (Feld → Wert) | Trägt Werte in Formularfelder ein; aktualisiert die Seite, wenn eines der Felder das verlangt | ja |
-| `select_rows` | `table`, `rows` (Liste von Positionen) | Setzt die Auswahl in einer Tabelle; abhängige Tabellen und Formulare laden neu | ja |
-| `conclude` | `action` (Kennung); optional `fields` (erst eintragen, dann auslösen) | Löst eine Conclusion Action der aktuellen Seite aus | ja |
-| `cancel_command` | optional `discard_changes` | Bricht den aktiven Command ab. Bei ungespeicherten Änderungen nur mit `discard_changes`; sonst ein Fehler, der das sagt. | ja, verwerfend |
-| `switch_command` | `command` (Handle eines offenen Commands) | Macht einen anderen offenen Command aktiv | nein |
+| `start_command` | eine von `entry` (Kennung des Eintrags), `label` (Beschriftung) oder `command` (FQ-Name); `handle`, wenn die Seite eines offenen Commands den Eintrag anbietet, ohne `handle` gilt die Startseite; optional `params` (Liste) für den direkten Start über `command`; optional `table` und `rows` (erst auswählen, dann starten; nur mit `handle`) | Startet aus dem Kontext oder direkt mit Werten; ein Command mit Seite bekommt ein Handle | ja |
+| `get_state` | `handle` | Zustand eines offenen Commands | nein |
+| `get_rows` | `handle`, `table`; optional `from` und `to` (Positionen); optional `search` (Text) | Zeilen einer Tabelle: ein Bereich, die Treffer einer Textsuche, oder beides | nein |
+| `get_image` | `handle`, `field` (Kennung eines Bildfelds) | Das Bild des Felds als Bildinhalt, verkleinert, wenn es groß ist | nein |
+| `set_fields` | `handle`, `fields` (Feld → Wert) | Trägt Werte in Formularfelder ein; aktualisiert die Seite, wenn eines der Felder das verlangt | ja |
+| `select_rows` | `handle`, `table`, `rows` (Liste von Positionen) | Setzt die Auswahl in einer Tabelle; abhängige Tabellen und Formulare laden neu | ja |
+| `conclude` | `handle`, `action` (Kennung); optional `fields` (erst eintragen, dann auslösen) | Löst eine Conclusion Action der aktuellen Seite aus | ja |
+| `cancel_command` | `handle`; optional `discard_changes` | Bricht einen offenen Command ab. Bei ungespeicherten Änderungen nur mit `discard_changes`; sonst ein Fehler, der das sagt. | ja, verwerfend |
 
 Grundsätze:
 
@@ -207,7 +214,7 @@ Aufbau des Ergebnisses von `get_state` und der verändernden Werkzeuge:
 
 | Teil | Inhalt |
 | --- | --- |
-| `openCommands` | Handle, Titel, ungespeicherte Änderungen, aktiv |
+| `openCommands` | Handle, Titel, ungespeicherte Änderungen, muss zuerst abgeschlossen werden |
 | `command` | FQ-Name, Titel, Typ, nur lesend ja/nein, Hinweis auf eine Sperre durch andere |
 | `page` | Titel, Untertitel |
 | `messages` | Meldungen der Seite (Fehler, Hinweise), mit Korrektur-Command, falls angeboten; einmalige Hinweise und Fehlermeldungen aus dem letzten Aufruf |
@@ -294,6 +301,7 @@ Jede Stufe endet mit etwas, das sich von einem MCP-Client aus an der Testanwendu
 - **Upload** umgesetzt (2026-11-27), siehe „Dokumente, Bilder und Links“. Durchgespielt an `fuhrpark` mit `curl` (2026-11-27): „Fahrzeugdaten bearbeiten“, Datei an die Adresse des Felds „Bild“ geschickt, mit OK und „Speichern & Schließen“ gespeichert; das Fahrzeug zeigt danach den Dateinamen, die Datei ist über `UploadLocationRetrieve` abrufbar. Fehlerfälle (kein Dateiname, zu groß, Adresse zweimal benutzt) antworten wie beschrieben. Mit einem Harness noch nicht erprobt.
 - **`get_image`** umgesetzt (2026-11-27) als elftes Werkzeug. Durchgespielt an `fuhrpark` mit `curl` (2026-11-27): „Bild ansehen“ zeigt das Bildfeld mit `url` und Hinweis, `get_image` liefert das zuvor hochgeladene Bild unverändert als `image/jpeg`. Das Verkleinern ist nur für sich geprüft; mit einem Harness noch nicht erprobt.
 - **Zusammengesetzter Start** (2026-11-18): Ein Eintrag kann einen Command innerhalb eines anderen ausführen (im Modell: compound command; die Runtime öffnet den äußeren, führt den inneren aus und schließt den äußeren mit einer automatischen Conclusion). Der Eintrag nennt dann unter `command` den inneren Command, den seine Beschriftung meint, und unter `within` den äußeren; `start_command` findet ihn über den inneren FQ-Namen. Beispiel `simpleone`: „Print Order“ in der Suche ist `Print_Order` within `Order_MainDoc`. Die Runtime bietet dafür keine Abfrage; der Server ruft per Reflection `CmdAction.configCompoundOuterCmdStartOrJustBasisCmdStart(null)` auf. Wunsch an die Runtime: eine öffentliche Abfrage. Liefert ein Aufruf ein Dokument oder einen Link, entfällt die Meldung „ran without opening a page“. Mit Claude Code geprüft: suchen, Bestellung öffnen, Position ändern, drucken, speichern; Drucken aus der Suche über den inneren FQ-Namen.
+- **Conclusion-Kennungen und Handle** (2026-12-10): `action` ist der `conclusionName` der Runtime statt eines Hashes. Jedes Werkzeug, das in einem Command arbeitet, nennt dessen Handle; `switch_command` und der aktive Command sind entfallen, es bleiben zehn Werkzeuge. Durchgespielt an `fuhrpark` mit dem Skript: drei Commands nebeneinander, Aufrufe für verschiedene Handles gleichzeitig abgeschickt, Teilschritt sperrt die übrigen und nennt sein Handle, Abbruch des Teilschritts liefert den Zustand des Ausgangs-Commands, Abbruch eines eigenständigen Commands nur Meldung und `openCommands`. Gespeichert wurde dabei nichts.
 
 Befunde aus den Stufen:
 

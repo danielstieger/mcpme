@@ -34,11 +34,6 @@ import java.util.function.BiFunction;
  */
 public class PageView {
 
-    /** Hotkey der Conclusion, die die Seite aktualisiert; sie ist für den Agenten kein eigener Schritt. */
-    static final String HOTKEY_UPDATE = "UPD";
-    /** Hotkey der Conclusion, die die Standardaktion der Seite ist. */
-    static final String HOTKEY_DEFAULT = "GO";
-
     private static final class FormInfo {
         String id;
         String group;
@@ -186,12 +181,15 @@ public class PageView {
         return false;
     }
 
-    /** Die Conclusion mit dieser Kennung, sofern sie für den Agenten eine Conclusion Action ist. */
-    public OFXConclusionInformation conclusionAction(int id) {
+    /**
+     * Die Conclusion mit dieser Kennung (conclusionName der Runtime), sofern sie für den Agenten eine
+     * Conclusion Action ist. Die Update-Conclusion aktualisiert nur die Seite und ist kein eigener Schritt.
+     */
+    public OFXConclusionInformation conclusionAction(String id) {
         List<OFXConclusionInformation> all = ui.getConclusions();
         for (int i = 1; i < all.size(); i++) {
             OFXConclusionInformation info = all.get(i);
-            if (info.conclusionHashCode == id && !HOTKEY_UPDATE.equals(info.hotkey)) {
+            if (info.conclusionName.equals(id) && !info.isUpdateConclusion()) {
                 return info;
             }
         }
@@ -407,14 +405,14 @@ public class PageView {
         List<OFXConclusionInformation> all = ui.getConclusions();
         for (int i = 1; i < all.size(); i++) {
             OFXConclusionInformation info = all.get(i);
-            if (HOTKEY_UPDATE.equals(info.hotkey)) {
+            if (info.isUpdateConclusion()) {
                 continue;
             }
             Map<String, Object> action = new LinkedHashMap<>();
-            action.put("action", info.conclusionHashCode);
+            action.put("action", info.conclusionName);
             action.put("label", info.buttonTitle);
             putIfText(action, "icon", info.iconName);
-            if (HOTKEY_DEFAULT.equals(info.hotkey)) {
+            if (info.isGoConclusion()) {
                 action.put("default", true);
             }
             action.put("enabled", info.enabled);

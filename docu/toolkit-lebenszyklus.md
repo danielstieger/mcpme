@@ -206,15 +206,15 @@ Nach einer Update-Conclusion werden alle Delegates erneut geladen; `load` läuft
 
 ## Conclusion ausführen
 
-Das Toolkit sendet `ConclusionEvent(hash, text)` an den Container (siehe [Rückkanal](toolkit-rueckkanal.md#conclusions)). `CommandContainer.fg_doConclusion`:
+Das Toolkit sendet `ConclusionEvent(conclusionName, text)` an den Container (siehe [Rückkanal](toolkit-rueckkanal.md#conclusions)). `CommandContainer.fg_doConclusion`:
 
 ```text
-hash == ESC (0):
+Name beginnt mit "ESC_CONC_":
     dirty GRAPH_OWNER_CMD, nicht read-only  -> showDialog(QUESTIONCLOSE_SMALL); bei Bestätigung FINAL_USER_CANCEL und Schließen
     sonst                                   -> FINAL_USER_CANCEL und Schließen
-hash == UPDATE (1):
-    wird auf die Conclusion mit Hotkey "UPD" abgebildet
-unbekannter hash:
+Name beginnt mit "UPD_CONC_":
+    wird auf die erste Conclusion mit Hotkey "UPD" abgebildet
+unbekannter Name:
     Exception -> Fehlerdialog, der Command wird beendet
 Conclusion nicht enabled:
     Exception -> Fehlerdialog, der Command wird beendet

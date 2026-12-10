@@ -132,7 +132,7 @@ Aufrufe der Runtime ändern diese Daten. Dargestellt wird erst nach Abschluss de
 3. Ist ein blockierender Dialog offen, wird nur dessen Quittierung angenommen: Dialog entfernen, `runnable.run(confirmed)`.
 4. Sonst das Ereignis an das aktuelle Command-Fenster:
    - Korrekturaktion eines Problems → `performAction()`.
-   - Conclusion → bei Nicht-ESC zuerst die Feldwerte des Requests in die enabled Editoren übernehmen, dann `receiveAndProcess(new ConclusionEvent(hash, text))`.
+   - Conclusion → bei Nicht-ESC zuerst die Feldwerte des Requests in die enabled Editoren übernehmen, dann `receiveAndProcess(new ConclusionEvent(conclusionName, text))`.
    - Action → die Form suchen, zu der sie gehört; in einer Tabelle zuerst `pushSelection(Zeile)`; dann `reevalEnabled()` und bei `true` `startCommand()`.
 5. Runnables nicht blockierender Dialoge (Hinweise, Probleme) sofort ausführen.
 6. Antwort erzeugen: genau eines von Redirect (Abmelden, paralleles Deployment, `openUrl`), blockierendem Dialog allein, Seite des aktuellen Command-Fensters oder Startseite mit Tiles und Startmenü.
@@ -142,7 +142,7 @@ Aufrufe der Runtime ändern diese Daten. Dargestellt wird erst nach Abschluss de
 
 | Element | Kennung im Request | Gültig |
 | --- | --- | --- |
-| Conclusion | `conclusionHashCode` der Runtime | für die aktuelle Page |
+| Conclusion | Identitäts-Hash des `OFXConclusionInformation`-Objekts; an die Runtime geht dessen `conclusionName` | für die aktuelle Page |
 | Action | Identitäts-Hash der `CmdAction`, dazu der Hash der Form und der Zeilenindex | solange die Page besteht |
 | Tabellenzeile | Index in der zuletzt geladenen Liste | bis zum nächsten `loadList` |
 | Editor | Präfix plus Identitäts-Hash des Editors | solange der Editor besteht |
@@ -199,7 +199,7 @@ Die Schnittstelle ist prozessintern und synchron; ein Web-Client braucht eine se
 
 - **Serverseitiges Modell:** wie h2forms.
 - **Übertragung:** nach Abschluss einer Interaktion. h2forms überträgt immer die vollständige Seite; ein Client mit eigenem Zustand kann stattdessen Änderungen erhalten.
-- **Kennungen:** Wer nur Änderungen überträgt, braucht Kennungen, die über Interaktionen hinweg gültig bleiben, und vergibt sie selbst; `conclusionHashCode` gilt nur für die aktuelle Page. Wer wie h2forms je Interaktion alles neu liefert, kommt mit den flüchtigen Kennungen aus.
+- **Kennungen:** Wer nur Änderungen überträgt, braucht Kennungen, die über Interaktionen hinweg gültig bleiben, und vergibt sie selbst. Für Conclusions liefert die Runtime mit `conclusionName` eine Kennung, die bei jedem Öffnen derselben Page gleich ist. Wer wie h2forms je Interaktion alles neu liefert, kommt mit flüchtigen Kennungen aus.
 - **Veraltete Ereignisse:** Sequenznummer wie h2forms; zusätzlich Conclusions serverseitig auf `enabled` prüfen.
 - **Zeilenobjekte:** Tabellenzeilen werden als Texte der Converter übertragen; die Zuordnung Zeile ↔ Objekt bleibt auf dem Server, weil die Selektion die Objektinstanz verlangt.
 - **Reihenfolge:** Je `ApplicationMDI` ist höchstens ein Ereignis in Arbeit.

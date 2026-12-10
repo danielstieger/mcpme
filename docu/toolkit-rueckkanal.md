@@ -11,8 +11,8 @@ Der Rückkanal ist kein eigenes Interface. Er besteht aus Methoden an Objekten, 
 | Benutzerereignis | Aufruf des Toolkits | Ziel erhalten über | Nötig |
 | --- | --- | --- | --- |
 | Klick auf Menüeintrag, Tile, Schaltfläche einer Action | `CmdAction.startCommand()` | `setMenuAndInit`, `showTiles`, `addMenuAndSetButtons` | ja |
-| Klick auf Conclusion-Button | `ICommandContainer.receiveAndProcess(new ConclusionEvent(hash, text))` | `setCommandContainer` | ja |
-| Abbrechen, ESC | `ConclusionEvent(0, text)` oder `KeyEvent(false, "ESC")` | `setCommandContainer` | ja |
+| Klick auf Conclusion-Button | `ICommandContainer.receiveAndProcess(new ConclusionEvent(conclusionName, text))` | `setCommandContainer` | ja |
+| Abbrechen, ESC | `ConclusionEvent(OFXConclusionInformation.escConcName(), text)` oder `KeyEvent(false, "ESC")` | `setCommandContainer` | ja |
 | Quittierung eines Dialogs | `IApplication.DlgRunnable.run(confirmed)` | `showDialog`, `showProblemsDialog` | ja |
 | Zeilenauswahl in einer Tabelle | `IGenSelControlled.pushSelection(new Selection(...))` | `setFormController` | ja |
 | Klick auf die Korrekturaktion eines Problems | `IOFXProblem.getResolveActionOrNull().performAction()` | `setProblems` | ja, sofern angeboten |
@@ -59,13 +59,13 @@ Regeln [V]:
 ## Conclusions
 
 ```java
-container.receiveAndProcess(new ConclusionEvent(info.conclusionHashCode, info.buttonTitle));
+container.receiveAndProcess(new ConclusionEvent(info.conclusionName, info.buttonTitle));
 ```
 
 - `info` ist der Eintrag der zuletzt mit `setConclusions` gelieferten Liste; `enabled` kommt aus dem letzten `reevalConclusions`.
 - Der zweite Parameter dient nur der Protokollierung.
-- **Bedienbarkeit prüft das Toolkit.** Ein `ConclusionEvent` für eine nicht bedienbare Nicht-ESC-Conclusion oder mit unbekanntem Hash führt in der Runtime zu einer Exception; der Command endet mit einem Fehlerdialog. Ein Toolkit, das Ereignisse von einem entfernten Client annimmt, muss veraltete Requests daher selbst abweisen.
-- **Abbrechen** ist die Conclusion mit Hash `0` an Index 0. Die Rückfrage bei ungespeicherten Änderungen stellt die Runtime über `showDialog(QUESTIONCLOSE_SMALL, ...)`.
+- **Bedienbarkeit prüft das Toolkit.** Ein `ConclusionEvent` für eine nicht bedienbare Nicht-ESC-Conclusion oder mit unbekanntem Namen führt in der Runtime zu einer Exception; der Command endet mit einem Fehlerdialog. Ein Toolkit, das Ereignisse von einem entfernten Client annimmt, muss veraltete Requests daher selbst abweisen.
+- **Abbrechen** ist die Conclusion an Index 0 mit dem Namen `OFXConclusionInformation.escConcName()`; die Runtime erkennt sie am Präfix `ESC_CONC_`. Die Rückfrage bei ungespeicherten Änderungen stellt die Runtime über `showDialog(QUESTIONCLOSE_SMALL, ...)`.
 - Bietet ein Toolkit ein eigenes Bedienelement zum Schließen eines Command-Fensters an (Schließen-Kreuz), muss es ebenfalls die ESC-Conclusion senden und sie bei `NO_ESC` (ESC nicht enabled) unterlassen: Ein Fenster verschwindet nur durch `close()`.
 
 ## Hotkeys
@@ -138,7 +138,7 @@ Beide Werte bezeichnen keine Taste, sondern eine Rolle der Conclusion:
 | fx8forms | Kein sichtbarer Button; Editoren lösen aus | Keine Behandlung; die Conclusion ist ein gewöhnlicher Button mit dem Zusatz „(GO)“ |
 | h2forms | Verstecktes Scan-Feld und Kamera-Button; ein Barcode-Scan oder die Auswahl in einem Reference-Editor löst aus | Eigener „GO“-Button beziehungsweise die GO-Taste der Geräte-Tastenleiste; auf manchen Geräten Enter in einem Textfeld |
 
-Die Runtime behandelt `GO` nirgends gesondert. Ein Toolkit kann die Conclusion über ihren Hash auslösen oder eine Taste als `KeyEvent(false, "GO")` melden.
+Die Runtime behandelt `GO` nirgends gesondert. Ein Toolkit kann die Conclusion über ihren Namen auslösen oder eine Taste als `KeyEvent(false, "GO")` melden.
 
 ## Tabellen
 
@@ -188,8 +188,8 @@ Ein Editor nach `setIssuesUpdateConclusion()` soll die Conclusion mit Hotkey `UP
 
 | | Über das Delegate ([T], [F]) | Als Conclusion ([H]) |
 | --- | --- | --- |
-| Aufruf | `delegate.issueUpdateConclusionAfterContentChange()` | `ConclusionEvent(hash der UPD-Conclusion, …)` |
-| In der Runtime | Erzeugt die Update-Conclusion mit Hash `1`, den die Runtime auf die `UPD`-Conclusion abbildet | Gewöhnliche Conclusion |
+| Aufruf | `delegate.issueUpdateConclusionAfterContentChange()` | `ConclusionEvent(Name der UPD-Conclusion, …)` |
+| In der Runtime | Sendet `OFXConclusionInformation.justFirstUpdate()`; jeden Namen mit dem Präfix `UPD_CONC_` bildet die Runtime auf die erste `UPD`-Conclusion der Page ab | Gewöhnliche Conclusion |
 | Fokus danach | Der auslösende Editor erhält wieder den Fokus (`isRequestFocus()`), sofern der Command keinen anderen anfordert | Keine Rückkehr in das auslösende Feld |
 | `page init` im Hintergrund | Unterbleibt | Wie bei jeder Conclusion |
 

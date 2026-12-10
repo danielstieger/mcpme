@@ -104,7 +104,7 @@ public class McpMainWindow implements IToolkit_MainWindow {
         return promptUi;
     }
 
-    /** Der Command, auf den die Werkzeuge wirken, oder null, wenn keiner offen ist. */
+    /** Der vorderste Command: der, der zuerst abzuschließen ist, sonst der vordere Tab; null, wenn keiner offen ist. */
     public McpCommandUi getActiveCommandUi() {
         return promptUi != null ? promptUi : activeCommandUi;
     }
@@ -119,7 +119,7 @@ public class McpMainWindow implements IToolkit_MainWindow {
         return promptUi != null || modalLock;
     }
 
-    /** Der Agent hat einen anderen der nebeneinander offenen Commands aktiviert. */
+    /** Ein Aufruf spricht einen anderen der nebeneinander offenen Commands an; er kommt nach vorn. */
     public void activateTab(McpCommandUi ui) {
         activeCommandUi = ui;
     }

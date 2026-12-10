@@ -140,7 +140,7 @@ Eine Instanz je Command mit Oberfläche. Aufrufer ist der `CommandContainer` des
 | `setNotification(text)` | Sperre durch anderen Benutzer; kann mehrfach kommen | Dauerhaft sichtbaren Hinweis im Fenster zeigen; ein erneuter Aufruf ersetzt den Text. | ja | Schließbare Leiste oben | Schließbare Leiste oben | Rote Karte, nicht schließbar |
 | `setColor(color)` | Nach dem Aufbau und bei jedem Successor, nur wenn ungleich `null` | Thematische Farbe des Fensters. Die Runtime reicht die Zeichenkette aus dem Modell ungeprüft durch, siehe [Farben](#farben). | leer | Tab-Reiter, Fensterhintergrund (Farbe mit Alpha) und oberer Rand | Obere Rahmenlinie | Kopfzeile; bei `#…` zusätzlich eine dunklere Variante |
 | `setConclusions(infos, additionalHotkeys)` | Je neuer Page | Button-Leiste neu aufbauen. Siehe [Conclusions](#conclusions). | ja | Registriert Hotkeys | ESC links, Rest rechts; `additionalHotkeys` ignoriert; keine Hotkey-Registrierung | ESC als „X“; `UPD` und `GO` gesondert; `additionalHotkeys` ignoriert |
-| `reevalConclusions(infos)` | Nach jeder Selektionsänderung, jedem Reload, jeder Conclusion | `enabled` je Button übernehmen. Gleiche Länge und Reihenfolge wie bei `setConclusions`. | ja | Blendet bei `hideWhenDisabled` zusätzlich aus | Nur deaktivieren; `hideWhenDisabled` ignoriert | Übernimmt `enabled` per Index und prüft, dass die Hashes übereinstimmen |
+| `reevalConclusions(infos)` | Nach jeder Selektionsänderung, jedem Reload, jeder Conclusion | `enabled` je Button übernehmen. Gleiche Länge und Reihenfolge wie bei `setConclusions`. | ja | Blendet bei `hideWhenDisabled` zusätzlich aus | Nur deaktivieren; `hideWhenDisabled` ignoriert | Übernimmt `enabled` per Index und prüft, dass es dieselben Info-Objekte sind |
 | `delayedRequestFocus()` | Letzter Schritt jeder Interaktion | Fokus setzen: `content.myRequestFocus()` auf der aktuellen Form. | ja | | Per `Platform.runLater` verzögert | Setzt Fokusmarken an den Editoren |
 | `delayedAfterFullUiInitialized()` | Unmittelbar danach | Abschlussarbeiten: `content.afterFullUiInitialized()`. | leer | Der Tab setzt zusätzlich die Farbe der Kopfzeile. | Per `Platform.runLater` verzögert | leer |
 | `setAdjustUrl(url)` | Vor `show`, nur bei Commands mit `URL`-Option | Die Adresse der Anwendung auf diesen Command setzen. | leer | Nur Tabs: `history.replaceState` beim Aktivieren des Tabs | Default | Default |
@@ -156,7 +156,7 @@ Ein Toolkit mit nur einem sichtbaren Fenster darf alles als Tab führen ([H]); d
 
 | Feld | Bedeutung |
 | --- | --- |
-| `conclusionHashCode` | Kennung für den Rückruf. `0` = ESC (`CommandContainer.ESC_CONCLUSION_CODE`), `1` ist für Update reserviert (`UPDATE_CONCLUSION_CODE`); sonst der Identitäts-Hash des Conclusion-Objekts – nur für die aktuelle Page gültig und zwischen Läufen nicht stabil. |
+| `conclusionName` | Kennung für den Rückruf, ein Text aus Art, Position und Beschriftung: `CONC_<Position>_<Beschriftung>`, bei Hotkey `UPD`, `GO` oder `ESC` mit dem Präfix `UPD_`, `GO_` beziehungsweise `ESC_`. Beispiele: `CONC_1_Speichern___Schlie_en`, `GO_CONC_2_OK`, `ESC_CONC_0_escape`. Die Position zählt ab 1 in der Reihenfolge der Page; in der Beschriftung wird jedes Zeichen außer Buchstaben (a–z) und Ziffern zu `_`, ist sie leer, steht der Icon-Name. Innerhalb einer Page eindeutig und bei jedem Öffnen derselben Page gleich, solange Position, Hotkey und Beschriftung gleich bleiben; die Beschriftung hängt von der Sprache der Session ab. `isEscConclusion()`, `isUpdateConclusion()` und `isGoConclusion()` lesen die Art am Präfix ab. |
 | `buttonTitle` | Übersetzte Beschriftung |
 | `iconName` | Name des Icons; für ESC `arrow_back` |
 | `hotkey` | Hotkey in der [Hotkey-Notation](toolkit-rueckkanal.md#hotkey-notation); für ESC `"ESC"`. Ohne Hotkey ist der Wert in der Regel `""`; ein Toolkit sollte auch `null` vertragen. |
@@ -167,7 +167,7 @@ Regeln [V]:
 
 - **Index 0 ist immer ESC.** Das Label ist „Schließen“, wenn die Page keine Conclusions hat oder der Command ein `SEARCH_CMD` ist, sonst „Abbrechen“. Bei `NO_ESC` ist `enabled == false`.
 - Die Zuordnung zwischen `setConclusions` und `reevalConclusions` läuft über den Index.
-- Das Toolkit sendet `ConclusionEvent(conclusionHashCode, text)` nur für eine Conclusion, die enabled ist. Eine nicht bedienbare Nicht-ESC-Conclusion führt in der Runtime zu einer Exception: Fehlerdialog, der Command wird beendet. Für ESC prüft die Runtime `enabled` nicht nach.
+- Das Toolkit sendet `ConclusionEvent(conclusionName, text)` nur für eine Conclusion, die enabled ist. Eine nicht bedienbare Nicht-ESC-Conclusion führt in der Runtime zu einer Exception: Fehlerdialog, der Command wird beendet. Für ESC prüft die Runtime `enabled` nicht nach.
 - Eine Conclusion mit Hotkey `UPD` (`SCAN/UPDATE`) ist kein gewöhnlicher Button. [T], [F] stellen sie nicht dar und lösen sie über Editoren aus. [H] bietet für sie ein Scan-Feld und einen Kamera-Button.
 - `additionalHotkeys` sind die globalen Hotkeys der Actions im Menü des `Page Pane`s. Nur [T] wertet die Liste aus.
 

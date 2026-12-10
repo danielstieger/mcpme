@@ -78,8 +78,15 @@ public class AppInstance {
     /** Pfad innerhalb der Webanwendung, an den der Agent Dateien schickt; danach folgen Ticket und Dateiname. */
     public static final String UPLOAD_PATH = "/upload";
 
-    /** Ein Upload-Feld der aktuellen Seite, für das eine Adresse zum Hochladen ausgegeben ist. */
-    private record UploadTarget(String fieldId, McpEditor editor) {
+    /** Ein Upload-Feld auf der Seite eines offenen Commands, für das eine Adresse zum Hochladen ausgegeben ist. */
+    private record UploadTarget(McpCommandUi ui, String fieldId, McpEditor editor) {
+    }
+
+    /** Was vor einem Aufruf offen war; daran entscheidet sich, welchen Command das Ergebnis beschreibt. */
+    private final class Before {
+        final List<McpCommandUi> open = allOpen();
+        /** Der vordere der nebeneinander offenen Commands; über ihm liegt ein Command, der zuerst abzuschließen ist. */
+        final McpCommandUi tab = mainWindow.getActiveTabUi();
     }
 
     private static final SecureRandom RANDOM = new SecureRandom();
@@ -179,8 +186,8 @@ public class AppInstance {
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("application", app);
-        if (mainWindow.isBlockedByActiveCommand()) {
-            result.put("note", "The active command must be completed or cancelled before another one can be started from here.");
+        if (blockingUi() != null) {
+            result.put("note", mustCompleteFirst(blockingUi()) + " Nothing can be started from here until then.");
         }
         result.put("commands", commands);
         result.put("openCommands", openCommands());
@@ -190,33 +197,40 @@ public class AppInstance {
         return new Outcome(result, dialogs.error);
     }
 
-    /** Zustand des aktiven Commands. Ändert nichts. */
-    public synchronized Outcome state() {
+    /** Zustand eines offenen Commands. Ändert nichts. */
+    public synchronized Outcome state(String handle) {
         touch();
-        return outcome(new DialogResult());
+        McpCommandUi ui = address(handle);
+        return outcome(runPendingDialogs(false), ui, new Before());
     }
 
     // ---- Werkzeuge: Commands starten -------------------------------------------------------------
 
     /**
      * Startet einen Command aus dem Kontext: Der Eintrag wird über Kennung, Beschriftung oder FQ-Namen
-     * unter dem gesucht, was die aktuelle Seite und die Startseite gerade anbieten. Die Parameter
-     * ergänzt die Runtime aus der Selektion beziehungsweise aus dem Modell.
+     * gesucht, mit Handle unter dem, was die Seite dieses offenen Commands anbietet, ohne Handle unter
+     * dem, was die Startseite anbietet. Die Parameter ergänzt die Runtime aus der Selektion
+     * beziehungsweise aus dem Modell.
      */
-    public synchronized Outcome startFromContext(String entryId, String label, String commandFqName,
+    public synchronized Outcome startFromContext(String handle, String entryId, String label, String commandFqName,
                                                  String tableId, List<Integer> rows) {
         touch();
+        if (handle == null && (tableId != null || rows != null)) {
+            throw new Refusal("'table' and 'rows' select rows on the page of an open command; give 'handle' as well.");
+        }
+        McpCommandUi from = handle == null ? null : address(handle);
+        Before before = new Before();
         if (tableId != null || rows != null) {
             // Erst auswählen, dann starten: Der Command nimmt seine Parameter aus der Auswahl.
             if (tableId == null || rows == null) {
                 throw new Refusal("Give 'table' and 'rows' together.");
             }
-            select(activePage(), tableId, rows);
+            select(new PageView(from), tableId, rows);
             runPendingDialogs(false);
         }
-        Entry entry = findEntry(entryId, label, commandFqName);
+        Entry entry = findEntry(from, entryId, label, commandFqName);
 
-        boolean fromStartPage = !entry.origin.startsWith("page") && !entry.origin.startsWith("table");
+        boolean fromStartPage = from == null;
         if (fromStartPage && mainWindow.getOpenCommandUis().size() >= factory.getMaxOpenCommands()) {
             throw new Refusal("There are already " + mainWindow.getOpenCommandUis().size()
                     + " open commands, which is the limit. Complete or cancel one first: " + openCommands());
@@ -226,9 +240,8 @@ public class AppInstance {
                     + "The person's permissions, the state of the data or the current selection do not allow it.");
         }
 
-        McpCommandUi before = mainWindow.getActiveCommandUi();
         entry.action.startCommand();
-        return outcomeAfterStart(before, entry.label());
+        return outcomeAfterStart(from, before, entry.label());
     }
 
     /** Die Beschreibung eines Commands aus seinem Command-Modul: Parameter, user doc, tec doc. */
@@ -276,8 +289,8 @@ public class AppInstance {
      */
     public synchronized Outcome startDirect(String commandFqName, List<Object> params) {
         touch();
-        if (mainWindow.isBlockedByActiveCommand()) {
-            throw new Refusal("The active command must be completed or cancelled before another one can be started.");
+        if (blockingUi() != null) {
+            throw new Refusal(mustCompleteFirst(blockingUi()) + " Nothing else can be started until then.");
         }
         if (mainWindow.getOpenCommandUis().size() >= factory.getMaxOpenCommands()) {
             throw new Refusal("There are already " + mainWindow.getOpenCommandUis().size()
@@ -325,25 +338,29 @@ public class AppInstance {
             throw new Refusal(mismatch);
         }
 
-        McpCommandUi before = mainWindow.getActiveCommandUi();
+        Before before = new Before();
         application.receiveAndProcess(new BasisCmdStart(commandFqName, args));
-        return outcomeAfterStart(before, commandFqName);
+        return outcomeAfterStart(null, before, commandFqName);
     }
 
-    private Outcome outcomeAfterStart(McpCommandUi before, String what) {
+    private Outcome outcomeAfterStart(McpCommandUi from, Before before, String what) {
         DialogResult dialogs = runPendingDialogs(false);
-        if (mainWindow.getActiveCommandUi() == before && dialogs.messages.isEmpty() && !mainWindow.hasDocuments()) {
+        McpCommandUi front = mainWindow.getActiveCommandUi();
+        boolean opened = front != null && !before.open.contains(front);
+        if (!opened && dialogs.messages.isEmpty() && !mainWindow.hasDocuments()) {
             dialogs.messages.add(message("info", "'" + what + "' ran without opening a page."));
         }
-        return outcome(dialogs);
+        return outcome(dialogs, from, before);
     }
 
-    // ---- Werkzeuge: im aktiven Command arbeiten --------------------------------------------------
+    // ---- Werkzeuge: in einem offenen Command arbeiten --------------------------------------------
 
     /** Trägt Werte in Formularfelder ein und aktualisiert die Seite, wenn eines der Felder das verlangt. */
-    public synchronized Outcome setFields(Map<String, Object> values) {
+    public synchronized Outcome setFields(String handle, Map<String, Object> values) {
         touch();
-        PageView page = activePage();
+        McpCommandUi ui = address(handle);
+        Before before = new Before();
+        PageView page = new PageView(ui);
         McpEditor refreshing = applyFields(page, values);
 
         DialogResult dialogs = new DialogResult();
@@ -352,21 +369,24 @@ public class AppInstance {
             dialogs = runPendingDialogs(false);
             dialogs.messages.add(0, message("info", "The page was refreshed after the change."));
         }
-        return outcomeOfChange(dialogs);
+        return outcomeOfChange(dialogs, ui, before);
     }
 
-    /** Zeilen einer Tabelle des aktiven Commands. Ändert nichts. */
-    public synchronized Outcome rows(String tableId, Integer from, Integer to, String search) {
+    /** Zeilen einer Tabelle eines offenen Commands. Ändert nichts. */
+    public synchronized Outcome rows(String handle, String tableId, Integer from, Integer to, String search) {
         touch();
-        return new Outcome(activePage().rows(tableId, from, to, search, factory.getMaxRowsPerTable(),
+        McpCommandUi ui = address(handle);
+        return new Outcome(new PageView(ui).rows(tableId, from, to, search, factory.getMaxRowsPerTable(),
                 factory.isShowFolded()), false);
     }
 
     /** Setzt die Auswahl in einer Tabelle; abhängige Tabellen und Formulare laden neu. */
-    public synchronized Outcome selectRows(String tableId, List<Integer> rows) {
+    public synchronized Outcome selectRows(String handle, String tableId, List<Integer> rows) {
         touch();
-        select(activePage(), tableId, rows);
-        return outcome(runPendingDialogs(false));
+        McpCommandUi ui = address(handle);
+        Before before = new Before();
+        select(new PageView(ui), tableId, rows);
+        return outcome(runPendingDialogs(false), ui, before);
     }
 
     private void select(PageView page, String tableId, List<Integer> rows) {
@@ -386,39 +406,16 @@ public class AppInstance {
         table.pushSelectionFromAgent(rows);
     }
 
-    /** Macht einen anderen der offenen Commands aktiv. */
-    public synchronized Outcome switchCommand(String handle) {
+    /** Löst eine Conclusion Action der aktuellen Seite eines offenen Commands aus; Feldwerte werden vorher eingetragen. */
+    public synchronized Outcome conclude(String handle, String actionId, Map<String, Object> values) {
         touch();
-        if (mainWindow.isBlockedByActiveCommand()) {
-            throw new Refusal("The active command must be completed or cancelled before another one can be made active.");
-        }
-        List<McpCommandUi> open = mainWindow.getOpenCommandUis();
-        for (int index = 0; index < open.size(); index++) {
-            McpCommandUi ui = open.get(index);
-            if (ui.getHandle().equalsIgnoreCase(handle.trim())) {
-                if (ui != mainWindow.getActiveTabUi()) {
-                    mainWindow.activateTab(ui);
-                    // Die Runtime führt die offenen Commands in derselben Reihenfolge.
-                    application.onTabChangeEvent(index);
-                }
-                return outcome(runPendingDialogs(false));
-            }
-        }
-        List<String> handles = new ArrayList<>();
-        for (McpCommandUi ui : open) {
-            handles.add(ui.getHandle());
-        }
-        throw new Refusal("There is no open command '" + handle + "'. Open commands: " + handles);
-    }
-
-    /** Löst eine Conclusion Action der aktuellen Seite aus; Feldwerte werden vorher eingetragen. */
-    public synchronized Outcome conclude(int actionId, Map<String, Object> values) {
-        touch();
-        PageView page = activePage();
+        McpCommandUi ui = address(handle);
+        Before before = new Before();
+        PageView page = new PageView(ui);
         OFXConclusionInformation action = page.conclusionAction(actionId);
         if (action == null) {
-            throw new Refusal("The current page has no conclusion action " + actionId
-                    + ". Available: " + describeActions(page));
+            throw new Refusal("The current page has no conclusion action '" + actionId
+                    + "'. Available: " + describeActions(page));
         }
         if (!action.enabled) {
             throw new Refusal("The conclusion action '" + action.buttonTitle + "' is not enabled right now.");
@@ -427,21 +424,23 @@ public class AppInstance {
             applyFields(page, values);
         }
 
-        page.getUi().getContainer().receiveAndProcess(new ConclusionEvent(actionId, action.buttonTitle));
-        return outcomeOfChange(runPendingDialogs(false));
+        page.getUi().getContainer().receiveAndProcess(new ConclusionEvent(action.conclusionName, action.buttonTitle));
+        return outcomeOfChange(runPendingDialogs(false), ui, before);
     }
 
-    /** Bricht den aktiven Command ab. Ungespeicherte Änderungen gehen nur mit discardChanges verloren. */
-    public synchronized Outcome cancel(boolean discardChanges) {
+    /** Bricht einen offenen Command ab. Ungespeicherte Änderungen gehen nur mit discardChanges verloren. */
+    public synchronized Outcome cancel(String handle, boolean discardChanges) {
         touch();
-        PageView page = activePage();
+        McpCommandUi ui = address(handle);
+        Before before = new Before();
+        PageView page = new PageView(ui);
         if (!page.isCancelable()) {
             throw new Refusal("This command cannot be cancelled; it has to be completed with one of its "
                     + "conclusion actions: " + describeActions(page));
         }
         String title = page.getUi().getWindowTitle();
 
-        page.getUi().getContainer().receiveAndProcess(new ConclusionEvent(0, "cancel"));
+        page.getUi().getContainer().receiveAndProcess(new ConclusionEvent(OFXConclusionInformation.escConcName(), "cancel"));
         DialogResult dialogs = runPendingDialogs(discardChanges);
 
         if (dialogs.questionDeclined) {
@@ -451,7 +450,7 @@ public class AppInstance {
         if (page.getUi().isClosed()) {
             dialogs.messages.add(0, message("info", "'" + title + "' was cancelled."));
         }
-        return outcome(dialogs);
+        return outcome(dialogs, ui, before);
     }
 
     // ---- Upload ----------------------------------------------------------------------------------
@@ -473,8 +472,8 @@ public class AppInstance {
             throws IOException {
         touch();
         UploadTarget target = uploadTickets.remove(ticket);
-        McpCommandUi active = mainWindow.getActiveCommandUi();
-        if (target == null || active == null || new PageView(active).field(target.fieldId()) != target.editor()
+        if (target == null || !allOpen().contains(target.ui())
+                || new PageView(target.ui()).field(target.fieldId()) != target.editor()
                 || !target.editor().isEnabled()) {
             throw new Refusal("This upload address is no longer valid. Call get_state for a current one.");
         }
@@ -492,11 +491,11 @@ public class AppInstance {
         return result;
     }
 
-    /** Was der Agent für ein Upload- oder Bildfeld der aktuellen Seite zusätzlich braucht. */
-    private Map<String, Object> fileInfo(String fieldId, McpEditor editor) {
+    /** Was der Agent für ein Upload- oder Bildfeld auf der Seite eines offenen Commands zusätzlich braucht. */
+    private Map<String, Object> fileInfo(McpCommandUi ui, String fieldId, McpEditor editor) {
         Map<String, Object> info = new LinkedHashMap<>();
         if (editor.getKind() == McpEditor.Kind.UPLOAD) {
-            Map<String, Object> upload = editor.isEnabled() ? uploadInfo(fieldId, editor) : null;
+            Map<String, Object> upload = editor.isEnabled() ? uploadInfo(ui, fieldId, editor) : null;
             if (upload != null) {
                 info.put("upload", upload);
             }
@@ -529,9 +528,9 @@ public class AppInstance {
      * Das Bild eines Bildfelds der aktuellen Seite, gelesen aus dem Verzeichnis der hochgeladenen Dateien.
      * Ändert nichts.
      */
-    public synchronized ImageStore.Image image(String fieldId) throws IOException {
+    public synchronized ImageStore.Image image(String handle, String fieldId) throws IOException {
         touch();
-        PageView page = activePage();
+        PageView page = new PageView(address(handle));
         McpEditor editor = page.field(fieldId);
         if (editor == null) {
             throw new Refusal("The current page has no field '" + fieldId + "'. Fields: " + page.fieldIds());
@@ -558,7 +557,7 @@ public class AppInstance {
     }
 
     /** Die Angaben zum Hochladen für ein Upload-Feld der aktuellen Seite; je Feld ein Ticket, bis es verbraucht ist. */
-    private Map<String, Object> uploadInfo(String fieldId, McpEditor editor) {
+    private Map<String, Object> uploadInfo(McpCommandUi ui, String fieldId, McpEditor editor) {
         if (baseUrl == null) {
             return null;
         }
@@ -572,7 +571,7 @@ public class AppInstance {
             byte[] random = new byte[24];
             RANDOM.nextBytes(random);
             ticket = Base64.getUrlEncoder().withoutPadding().encodeToString(random);
-            uploadTickets.put(ticket, new UploadTarget(fieldId, editor));
+            uploadTickets.put(ticket, new UploadTarget(ui, fieldId, editor));
         }
         String url = baseUrl + UPLOAD_PATH + "/" + ticket + "/";
         Map<String, Object> upload = new LinkedHashMap<>();
@@ -604,7 +603,33 @@ public class AppInstance {
 
     // ---- Zustand ---------------------------------------------------------------------------------
 
-    private Outcome outcome(DialogResult dialogs) {
+    /**
+     * Das Ergebnis eines Aufrufs: Meldungen, Dokumente, die offenen Commands und der Zustand eines
+     * Commands. Beschrieben wird ein Command, den der Aufruf geöffnet hat; sonst der angesprochene,
+     * solange er offen ist. Lag der angesprochene über seinem Ausgangs-Command und ist jetzt zu, wird
+     * dieser beschrieben, denn er hat sich geändert. Nach dem Ende eines eigenständigen Commands wird
+     * keiner beschrieben.
+     *
+     * @param addressed der Command, den der Aufruf angesprochen hat, oder null bei einem Start von der Startseite
+     */
+    private Outcome outcome(DialogResult dialogs, McpCommandUi addressed, Before before) {
+        List<McpCommandUi> open = allOpen();
+        McpCommandUi front = mainWindow.getActiveCommandUi();
+        boolean addressedClosed = addressed != null && !open.contains(addressed);
+        String note = addressedClosed ? "'" + addressed.getHandle() + "' is closed." : "";
+        McpCommandUi subject;
+        if (front != null && !before.open.contains(front)) {
+            subject = front;
+            note += addressedClosed ? " This is the state of '" + front.getHandle() + "', which the call opened." : "";
+        } else if (addressed != null && !addressedClosed) {
+            subject = addressed;
+        } else if (addressedClosed && !addressed.isTabWindow() && open.contains(before.tab)) {
+            subject = before.tab;
+            note += " This is the state of '" + before.tab.getHandle() + "', the command it was started from.";
+        } else {
+            subject = null;
+        }
+
         Map<String, Object> state = new LinkedHashMap<>();
         if (!dialogs.messages.isEmpty()) {
             state.put("messages", dialogs.messages);
@@ -616,16 +641,20 @@ public class AppInstance {
         }
         state.put("openCommands", openCommands());
 
-        McpCommandUi active = mainWindow.getActiveCommandUi();
-        if (active == null) {
-            uploadTickets.clear();
-            state.put("note", "No command is open. Call get_overview to see what can be started.");
-        } else {
-            PageView page = new PageView(active);
-            // Adressen zum Hochladen gelten nur für Felder der Seite, die der Agent jetzt sieht.
-            uploadTickets.values().removeIf(target -> page.field(target.fieldId()) != target.editor());
+        // Adressen zum Hochladen gelten, solange ihr Command offen ist und seine Seite das Feld noch zeigt.
+        uploadTickets.values().removeIf(target -> !open.contains(target.ui()));
+
+        if (subject != null) {
+            PageView page = new PageView(subject);
+            uploadTickets.values().removeIf(target -> target.ui() == subject
+                    && page.field(target.fieldId()) != target.editor());
             page.describeInto(state, factory.getMaxRowsPerTable(), factory.isShowFolded(),
-                    mainWindow.isBlockedByActiveCommand(), this::fileInfo);
+                    subject == blockingUi(), (fieldId, editor) -> fileInfo(subject, fieldId, editor));
+        } else if (open.isEmpty()) {
+            note += " No command is open. Call get_overview to see what can be started.";
+        }
+        if (!note.isBlank()) {
+            state.put("note", note.strip());
         }
         return new Outcome(state, dialogs.error);
     }
@@ -634,30 +663,86 @@ public class AppInstance {
      * Ergebnis eines Aufrufs, der etwas an der Seite bewirken sollte. Zeigt die Seite danach eine
      * Fehlermeldung, hat die Runtime die Eingabe nicht angenommen; das Ergebnis ist dann ein Fehler.
      */
-    private Outcome outcomeOfChange(DialogResult dialogs) {
-        McpCommandUi active = mainWindow.getActiveCommandUi();
-        if (active != null && new PageView(active).hasErrorMessage()) {
+    private Outcome outcomeOfChange(DialogResult dialogs, McpCommandUi addressed, Before before) {
+        if (allOpen().contains(addressed) && new PageView(addressed).hasErrorMessage()) {
             dialogs.error = true;
         }
-        return outcome(dialogs);
+        return outcome(dialogs, addressed, before);
     }
 
     private List<Map<String, Object>> openCommands() {
         List<Map<String, Object>> list = new ArrayList<>();
-        McpCommandUi active = mainWindow.getActiveCommandUi();
-        List<McpCommandUi> all = new ArrayList<>(mainWindow.getOpenCommandUis());
-        if (mainWindow.getPromptUi() != null) {
-            all.add(mainWindow.getPromptUi());
-        }
-        for (McpCommandUi ui : all) {
+        McpCommandUi blocking = blockingUi();
+        for (McpCommandUi ui : allOpen()) {
             Map<String, Object> entry = new LinkedHashMap<>();
             entry.put("handle", ui.getHandle());
             entry.put("title", ui.getWindowTitle());
             entry.put("unsavedChanges", hasUnsavedChanges(ui));
-            entry.put("active", ui == active);
+            if (ui == blocking) {
+                entry.put("mustCompleteFirst", true);
+            }
             list.add(entry);
         }
         return list;
+    }
+
+    /** Alle offenen Commands: die nebeneinander offenen und der, der über seinem Ausgangs-Command liegt. */
+    private List<McpCommandUi> allOpen() {
+        List<McpCommandUi> all = new ArrayList<>(mainWindow.getOpenCommandUis());
+        if (mainWindow.getPromptUi() != null) {
+            all.add(mainWindow.getPromptUi());
+        }
+        return all;
+    }
+
+    /** Der Command, der zuerst abgeschlossen werden muss, oder null, wenn keiner die übrigen blockiert. */
+    private McpCommandUi blockingUi() {
+        return mainWindow.isBlockedByActiveCommand() ? mainWindow.getActiveCommandUi() : null;
+    }
+
+    private static String mustCompleteFirst(McpCommandUi blocking) {
+        return "'" + blocking.getHandle() + "' (" + blocking.getWindowTitle().strip()
+                + ") must be completed or cancelled first.";
+    }
+
+    /**
+     * Der offene Command mit diesem Handle. Liegt er nicht vorn, holt ihn der Server in der Runtime nach
+     * vorn, denn Auswahl und Bedienbarkeit rechnet sie für den vorderen Command.
+     *
+     * @throws Refusal wenn es den Command nicht gibt oder ein anderer zuerst abgeschlossen werden muss
+     */
+    private McpCommandUi address(String handle) {
+        if (handle == null || handle.isBlank()) {
+            throw new Refusal("Name the open command with 'handle'. " + openHint());
+        }
+        McpCommandUi addressed = null;
+        for (McpCommandUi ui : allOpen()) {
+            if (ui.getHandle().equalsIgnoreCase(handle.trim())) {
+                addressed = ui;
+            }
+        }
+        if (addressed == null) {
+            throw new Refusal("There is no open command '" + handle + "'. " + openHint());
+        }
+        McpCommandUi blocking = blockingUi();
+        if (blocking != null && blocking != addressed) {
+            throw new Refusal(mustCompleteFirst(blocking) + " Until then no other command can be operated.");
+        }
+        if (blocking == null && addressed != mainWindow.getActiveTabUi()) {
+            mainWindow.activateTab(addressed);
+            // Die Runtime führt die nebeneinander offenen Commands in derselben Reihenfolge.
+            application.onTabChangeEvent(mainWindow.getOpenCommandUis().indexOf(addressed));
+        }
+        return addressed;
+    }
+
+    private String openHint() {
+        List<String> handles = new ArrayList<>();
+        for (McpCommandUi ui : allOpen()) {
+            handles.add(ui.getHandle() + " '" + ui.getWindowTitle().strip() + "'");
+        }
+        return handles.isEmpty() ? "No command is open. Call get_overview to see what can be started."
+                : "Open commands: " + String.join(", ", handles) + ".";
     }
 
     private static boolean hasUnsavedChanges(McpCommandUi ui) {
@@ -671,21 +756,13 @@ public class AppInstance {
         }
     }
 
-    private PageView activePage() {
-        McpCommandUi active = mainWindow.getActiveCommandUi();
-        if (active == null) {
-            throw new Refusal("No command is open. Call get_overview to see what can be started.");
-        }
-        return new PageView(active);
-    }
-
     private static String describeActions(PageView page) {
         List<String> actions = new ArrayList<>();
         List<OFXConclusionInformation> all = page.getUi().getConclusions();
         for (int i = 1; i < all.size(); i++) {
             OFXConclusionInformation info = all.get(i);
-            if (!PageView.HOTKEY_UPDATE.equals(info.hotkey)) {
-                actions.add(info.conclusionHashCode + " '" + info.buttonTitle + "'" + (info.enabled ? "" : " (not enabled)"));
+            if (!info.isUpdateConclusion()) {
+                actions.add(info.conclusionName + " '" + info.buttonTitle + "'" + (info.enabled ? "" : " (not enabled)"));
             }
         }
         return actions.isEmpty() ? "none" : String.join(", ", actions);
@@ -765,15 +842,19 @@ public class AppInstance {
         }
     }
 
-    private Entry findEntry(String entryId, String label, String commandFqName) {
-        List<Entry> available = new ArrayList<>();
-        McpCommandUi active = mainWindow.getActiveCommandUi();
-        if (active != null) {
-            available.addAll(new PageView(active).getEntries());
+    /**
+     * @param from der offene Command, dessen Seite den Eintrag anbietet, oder null für die Startseite
+     */
+    private Entry findEntry(McpCommandUi from, String entryId, String label, String commandFqName) {
+        if (from == null && blockingUi() != null) {
+            throw new Refusal(mustCompleteFirst(blockingUi()) + " Nothing can be started from the start page until then.");
         }
-        if (!mainWindow.isBlockedByActiveCommand()) {
-            available.addAll(startEntries());
-        }
+        List<Entry> available = from == null ? startEntries() : new PageView(from).getEntries();
+        String where = from == null ? "The start page" : "The page of '" + from.getHandle() + "'";
+        String hint = from == null
+                ? "Call get_overview for its entries. An entry that the page of an open command offers needs "
+                        + "'handle', the handle of that command."
+                : "Call get_state for its entries. An entry of the start page is started without 'handle'.";
 
         if (entryId != null) {
             for (Entry entry : available) {
@@ -785,7 +866,7 @@ public class AppInstance {
                     return entry;
                 }
             }
-            throw new Refusal("There is no entry '" + entryId + "' right now. " + availableHint(available));
+            throw new Refusal(where + " has no entry '" + entryId + "' right now. " + hint);
         }
 
         List<Entry> matches = new ArrayList<>();
@@ -798,7 +879,7 @@ public class AppInstance {
         }
         String wanted = label != null ? "'" + label + "'" : "'" + commandFqName + "'";
         if (matches.isEmpty()) {
-            throw new Refusal("Nothing named " + wanted + " can be started from here right now. " + availableHint(available));
+            throw new Refusal(where + " offers nothing named " + wanted + " right now. " + hint);
         }
         if (matches.size() > 1) {
             List<String> candidates = new ArrayList<>();
@@ -810,13 +891,6 @@ public class AppInstance {
                     + ". They start the same command with different parameters; name the entry.");
         }
         return matches.get(0);
-    }
-
-    private String availableHint(List<Entry> available) {
-        if (mainWindow.isBlockedByActiveCommand()) {
-            return "The active command must be completed or cancelled before anything can be started from the start page.";
-        }
-        return available.isEmpty() ? "Nothing can be started." : "Call get_overview or get_state for the entries.";
     }
 
     // ---- Dialoge ---------------------------------------------------------------------------------

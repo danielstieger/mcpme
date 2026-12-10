@@ -269,10 +269,10 @@ public abstract class UxEvent implements IOFXSession.IUxEvent {
 }
 
 public class ConclusionEvent extends UxEvent {
-  public ConclusionEvent(int conclusionHash, String desc);   // desc dient nur der Protokollierung
-  public int getConclusionHash();
+  public ConclusionEvent(String conclusionName, String desc);   // desc dient nur der Protokollierung
+  public String getConcName();
 }
-// CommandContainer.ESC_CONCLUSION_CODE == 0, CommandContainer.UPDATE_CONCLUSION_CODE == 1
+// ESC: OFXConclusionInformation.escConcName(), Update: OFXConclusionInformation.justFirstUpdate()
 
 public class KeyEvent extends UxEvent {
   public KeyEvent(boolean withModifier, String key);
@@ -481,12 +481,22 @@ public interface IDataUxElementHook {
 
 ```java
 public class OFXConclusionInformation {
-  public int conclusionHashCode;
+  public String conclusionName;
   public String buttonTitle;
   public String hotkey;
   public String iconName;
   public boolean hideWhenDisabled;
   public boolean enabled;
+
+  public boolean isUpdateConclusion();   // conclusionName beginnt mit "UPD_CONC_"
+  public boolean isGoConclusion();       // "GO_CONC_"
+  public boolean isEscConclusion();      // "ESC_CONC_"
+  public static boolean isUpdate(String name);
+  public static boolean isGo(String name);
+  public static boolean isEsc(String name);
+  public static String escConcName();        // "ESC_CONC_0_escape"
+  public static String justFirstUpdate();    // "UPD_CONC_1111_update"
+  public static String conclusionName(int index, String buttonName, String iconName, String hotkey);
 }
 
 public interface IOFXSelection<BoundObject> {

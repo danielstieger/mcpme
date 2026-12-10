@@ -27,24 +27,24 @@ hands the same content to the agent as data.
 
 ## What an agent gets
 
-Eleven tools, the same for every application:
+Ten tools, the same for every application:
 
 | Tool | Purpose |
 | --- | --- |
 | `get_overview` | Commands that can be started now, and the commands already open |
 | `describe_command` | Parameters and documentation of a command |
 | `start_command` | Start a command from an entry, or directly with parameter values |
-| `get_state` | Page, messages, forms, tables, commands and conclusion actions of the active command |
+| `get_state` | Page, messages, forms, tables, commands and conclusion actions of an open command |
 | `get_rows` | Rows of a table by range or text search |
 | `get_image` | The picture of an image field, as image content the model can look at |
 | `set_fields` | Set form field values |
 | `select_rows` | Set the row selection of a table |
 | `conclude` | Run a conclusion action of the page, such as saving or moving on |
-| `cancel_command` | Cancel the active command |
-| `switch_command` | Make another open command the active one |
+| `cancel_command` | Cancel an open command |
 
-Every changing tool returns the full state of the active command, so the agent does not have to
-ask again. Documents the application produces arrive as URLs, charts as their data. A file for an
+A started command stays open under a handle (`c1`, `c2`, …). Every tool that works in a command
+takes that handle, so calls for different open commands can be sent together. Every changing tool
+returns the state of the command it addressed or opened, so the agent does not have to ask again. Documents the application produces arrive as URLs, charts as their data. A file for an
 upload field goes the other way over HTTP: the field carries a one-time URL the agent sends the
 file to.
 
