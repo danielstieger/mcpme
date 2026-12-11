@@ -54,13 +54,23 @@ public class McpMainWindow implements IToolkit_MainWindow {
     private McpCommandUi promptUi;
     private boolean modalLock;
     private int commandCounter;
+    private final String instanceTag;
 
     private final List<PendingDialog> pendingDialogs = new ArrayList<>();
     private final List<String> toasts = new ArrayList<>();
     private final List<java.util.Map<String, Object>> documents = new ArrayList<>();
     private boolean closed;
 
+    /** @param instanceTag Kennung der Anwendungsinstanz; sie steht in jedem Handle */
+    public McpMainWindow(String instanceTag) {
+        this.instanceTag = instanceTag;
+    }
+
     // ---- Zugriff für die Werkzeuge ---------------------------------------------------------------
+
+    public String getInstanceTag() {
+        return instanceTag;
+    }
 
     public MenuAction getStartMenu() {
         return startMenu;
@@ -124,9 +134,13 @@ public class McpMainWindow implements IToolkit_MainWindow {
         activeCommandUi = ui;
     }
 
+    /**
+     * Das Handle für den nächsten Command: Zähler und Kennung der Instanz, etwa c3-k7f. Die Kennung
+     * unterscheidet es von einem c3 einer früheren Instanz, deren Commands es nicht mehr gibt.
+     */
     public String nextCommandHandle() {
         commandCounter++;
-        return "c" + commandCounter;
+        return "c" + commandCounter + "-" + instanceTag;
     }
 
     public void promptOpened(McpCommandUi ui) {

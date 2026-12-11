@@ -39,6 +39,8 @@ public class McpAppLoader {
     private final Map<String, String> signedInUsers = new ConcurrentHashMap<>();
     /** Je Session die Adresse der Webanwendung, wie der Client sie sieht. */
     private final Map<String, String> baseUrls = new ConcurrentHashMap<>();
+    /** MCP-Sessions, deren Instanz wegen Leerlaufs beendet wurde, mit dem Zeitpunkt. */
+    private final Map<String, Long> idleClosed = new ConcurrentHashMap<>();
     private final ScheduledExecutorService sweeper;
 
     /**
@@ -117,7 +119,13 @@ public class McpAppLoader {
             if (user == null) {
                 throw new IllegalStateException("No signed-in person for this session.");
             }
-            return new AppInstance(id, user, harness, factory, appUiModule, jmxRegistration, serverName);
+            AppInstance created = new AppInstance(id, user, harness, factory, appUiModule, jmxRegistration, serverName);
+            if (idleClosed.remove(id) != null) {
+                // Der Client arbeitet in seiner MCP-Session weiter; der Agent muss erfahren, dass die Commands weg sind.
+                created.replacesEarlierInstance("it was idle for more than " + factory.getSessionIdleMinutes()
+                        + " minutes");
+            }
+            return created;
         });
         instance.setBaseUrl(baseUrls.get(sessionId));
         return instance;
@@ -160,6 +168,11 @@ public class McpAppLoader {
 
     /** Fährt die Instanz einer MCP-Session herunter, falls es eine gibt. */
     public void closeInstance(String sessionId) {
+        idleClosed.remove(sessionId);
+        closeInstanceKeepingSession(sessionId);
+    }
+
+    private void closeInstanceKeepingSession(String sessionId) {
         signedInUsers.remove(sessionId);
         baseUrls.remove(sessionId);
         AppInstance instance = instances.remove(sessionId);
@@ -175,9 +188,12 @@ public class McpAppLoader {
             if (now - instance.getLastUsedMillis() > idleLimit) {
                 Dux.hl("session " + instance.getSessionId() + " idle for more than "
                         + factory.getSessionIdleMinutes() + " minutes");
-                closeInstance(instance.getSessionId());
+                closeInstanceKeepingSession(instance.getSessionId());
+                idleClosed.put(instance.getSessionId(), now);
             }
         }
+        // Eine Session, die nach dem Leerlauf nicht wiederkommt, wird nach einem Tag vergessen.
+        idleClosed.values().removeIf(closedAt -> now - closedAt > TimeUnit.DAYS.toMillis(1));
     }
 
     /** Prozessende: alle Instanzen, Event-Bus, Monitoring, Datenbankverbindungen, Spring-Kontext. */

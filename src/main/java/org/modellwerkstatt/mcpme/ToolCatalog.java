@@ -27,7 +27,8 @@ public final class ToolCatalog {
     public static final String CONCLUDE = "conclude";
     public static final String CANCEL_COMMAND = "cancel_command";
 
-    private static final String HANDLE = "Handle of the open command, as listed under 'openCommands'.";
+    private static final String HANDLE = "Handle of the open command, as listed under 'openCommands', for "
+            + "example 'c1-k7f'.";
 
     private ToolCatalog() {
     }
@@ -44,24 +45,43 @@ public final class ToolCatalog {
                 schema(props(), List.of())));
 
         tools.add(tool(DESCRIBE_COMMAND, "Describe command",
-                "Returns the description of a command: its parameters in declaration order, the user "
-                        + "documentation and the technical documentation. Use it before starting a command "
-                        + "directly with parameter values.",
+                "Returns the description of a command: its fully qualified name, its parameters in "
+                        + "declaration order, the user documentation and the technical documentation. Name "
+                        + "the command by an entry that get_overview or a page offers ('entry', with 'handle' "
+                        + "for an entry of a page) or by its fully qualified name ('command'). Entries do not "
+                        + "show the fully qualified name; this tool returns it. Use it before starting a "
+                        + "command directly with parameter values.",
                 readOnly(),
                 schema(props(
-                        "command", string("Fully qualified name of the command.")),
-                        List.of("command"))));
+                        "entry", string("Identifier of the entry, for example 'menu-2' or 'page-1'."),
+                        "handle", string("Handle of the open command whose page offers the entry. Leave it "
+                                + "out for an entry of the start page."),
+                        "command", string("Fully qualified name of the command, instead of 'entry'.")),
+                        List.of())));
 
         tools.add(tool(START_COMMAND, "Start command",
                 "Starts a command. A command that opens a page gets a handle; the result is its state. "
                         + "From the start page: name an entry that get_overview offers. "
                         + "From an open command: give its 'handle' and name an entry that its page offers. "
                         + "An entry is named by 'entry' (its identifier, always unambiguous), by 'label' or by "
-                        + "'command'; label and command only work if they match exactly one entry. The command "
+                        + "'command' (the fully qualified name of its command, as describe_command returns it); "
+                        + "label and command only work if they match exactly one entry. The command "
                         + "takes its arguments from the entry and from the current row selection. Give 'entry' "
-                        + "together with 'label' to make sure the entry is still the one you mean. An entry "
-                        + "with 'within' runs its command inside the command named there, which is opened for "
-                        + "it and completed automatically afterwards. "
+                        + "together with 'label' to make sure the entry is still the one you mean. "
+                        + "Some entries complete commands by themselves, without asking. An entry with "
+                        + "'runsWithoutPage' shows no page: its command runs and is completed at once with "
+                        + "the conclusion action named in 'autoConclusion'. An entry with 'within' runs its "
+                        + "command inside the command named there, which is opened for it and completed "
+                        + "afterwards with the one named in 'withinAutoConclusion'. If such a conclusion "
+                        + "action saves, starting the entry saves, and there is no step to look first or to "
+                        + "cancel; the names are those of the application's model. 'cancel' instead of a "
+                        + "name means that command is cancelled and what it changed is discarded. "
+                        + "An entry with 'perRow' runs its command once for each selected row when two or "
+                        + "more rows are selected, one run after the other; 'runs' is the number of runs a "
+                        + "start would make now. Every run is on its own: there is no common transaction, "
+                        + "and what earlier runs saved stays saved. 'afterCancelledRun' says whether the "
+                        + "remaining rows still run after a run was cancelled, by a problem or by you "
+                        + "('continue'), or not ('stop'); 'withoutPage' that the runs show no page. "
                         + "Directly: give 'command' together with 'params', the complete parameter list in "
                         + "declaration order, and no 'handle'.",
                 changing(false),
@@ -81,9 +101,16 @@ public final class ToolCatalog {
                         List.of())));
 
         tools.add(tool(GET_STATE, "Get state",
-                "Returns the state of an open command: page, messages, forms with their fields, tables, "
-                        + "the commands the page offers, the conclusion actions and the list of open commands. "
-                        + "Every changing tool returns the same structure, so call this only to re-read. "
+                "Returns the complete state of an open command: page, messages, forms with their fields, "
+                        + "tables, the commands the page offers, the conclusion actions and the list of open "
+                        + "commands. Every changing tool returns the same structure, but leaves out what it "
+                        + "already returned for that command and what is the same since: 'unchanged' lists "
+                        + "those forms and tables by their identifiers, and 'commands', 'html' or 'charts'. "
+                        + "A table whose rows are the same but whose selection changed comes with "
+                        + "'unchangedRows' instead of its columns and first rows. What a result neither "
+                        + "shows nor lists under 'unchanged' is no longer on the page. Call get_state "
+                        + "whenever you do not have the unchanged parts any more, or have never seen them "
+                        + "because another agent on the same connection got them. "
                         + "A result describes one command and names it under 'command': the one the call "
                         + "addressed, or the one it opened. When the call closes a command that was a step "
                         + "within another command, the result describes that other command. When it closes "
@@ -140,7 +167,10 @@ public final class ToolCatalog {
         tools.add(tool(SELECT_ROWS, "Select rows",
                 "Sets the row selection of a table of an open command. Dependent tables and forms reload "
                         + "for the new selection, and the commands the page offers become startable or not "
-                        + "accordingly.",
+                        + "accordingly. A table with 'detailOf' shows the details of the row selected in the "
+                        + "table named there ('via' is the property of that row it lists) and reloads when "
+                        + "that selection changes. With two or more rows selected, an entry marked 'perRow' runs once "
+                        + "per row (see start_command).",
                 changing(false),
                 schema(props(
                         "handle", string(HANDLE),

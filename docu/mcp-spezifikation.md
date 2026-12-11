@@ -25,7 +25,7 @@ Technisch ist der Server eine weitere Implementierung der Toolkit-Schnittstelle 
 | Command | Ein fachlicher Vorgang der Anwendung | `Command` |
 | Verfügbare Commands | Was sich jetzt starten lässt | Menüs und Tiles des `AppUI Module`s; Menüs der aktuellen Seite |
 | Offene Commands | Was gerade läuft | Laufende Command-Container |
-| Handle | Kennung eines offenen Commands (`c1`, `c2`, …); jedes Werkzeug, das in einem Command arbeitet, nennt sie | Tab beziehungsweise Prompt |
+| Handle | Kennung eines offenen Commands (`c1-k7f`, `c2-k7f`, …): Zähler und Kennung der Anwendungsinstanz; jedes Werkzeug, das in einem Command arbeitet, nennt sie | Tab beziehungsweise Prompt |
 | Conclusion Action | Ein Schritt, der die aktuelle Seite abschließt oder weiterführt | Page Conclusion (in den Oberflächen die Buttons am unteren Rand) |
 
 Bewusst nicht verwendet: „Context“ (in MCP mehrfach belegt), „Session“ (die MCP-Session), „Task“ (lang laufende Requests in MCP). Die `Action` aus DataUX – ein Menüeintrag, der einen Command startet – heißt nach außen „Command“.
@@ -85,6 +85,8 @@ Stand der Recherche vom 2026-11-17, nicht erprobt.
   Den Tab-Wechsel in der Runtime macht der Server vor dem Aufruf selbst.
 - Aufrufe für verschiedene offene Commands können deshalb zusammen abgeschickt werden; der Server führt die Aufrufe einer Session nacheinander aus.
 - Ein unbekanntes Handle wird abgewiesen; die Meldung nennt die offenen Commands.
+- Ein Handle trägt die Kennung seiner Anwendungsinstanz (drei zufällige Zeichen). Kommt ein Handle mit einer anderen Kennung, stammt es aus einer früheren Instanz (Leerlauf, Neustart, neues Deployment). Die Ablehnung sagt das und dass die damals offenen Commands geschlossen und ungespeicherte Änderungen verloren sind.
+- Beendet der Server eine Instanz wegen Leerlaufs und arbeitet der Client in derselben MCP-Session weiter, entsteht eine neue Instanz. Ihr erstes Ergebnis trägt dazu einen Hinweis unter `messages`.
 - Jedes Ergebnis nennt die offenen Commands (Handle, Titel, ungespeicherte Änderungen) und beschreibt höchstens einen Command im Detail, mit seinem Handle unter `command`:
   - einen Command, den der Aufruf geöffnet hat;
   - sonst den angesprochenen, solange er offen ist;
@@ -108,13 +110,24 @@ Grundlage aus dem Modell: Ein Menüeintrag ist ein Command-Aufruf – der FQ-Nam
 4. **Die Runtime prüft jeden Start.** Ob die Person den Command mit diesen Parametern starten darf, entscheidet die Runtime (`IOFXCmdModule.getCommandPermission`: Rollen, `generally enabled`), beim Start aus dem Kontext wie beim direkten Start. Das Command-Modul prüft beim Start selbst noch einmal und wirft, wenn die Berechtigung fehlt.
 5. **Einträge und ihre Kennung.** Was sich aus dem Kontext starten lässt, ist ein Eintrag: ein Command mit Beschriftung und den Parametern, die das Modell an dieser Stelle vorsieht. Derselbe Command kann mehrfach vorkommen, auch mit gleicher Beschriftung („Reset Order“ viermal im selben Menü). Jeder Eintrag hat deshalb eine Kennung aus Herkunft und Position: `start-1` (Startseite), `menu-2`, `extras-1`, `help-1`, auf einer Seite `page-1` und `<Tabelle>-1`. Die Position ändert sich nicht mit den Rechten; nicht startbare Einträge bleiben in der Liste.
    - `start_command` findet den Eintrag über eine von drei Angaben: die Kennung (`entry`), die Beschriftung (`label`) oder den FQ-Namen (`command`).
+   - Die Einträge nennen den FQ-Namen nicht (seit 2026-12-11): Gestartet wird über die Kennung, und ein Benutzer der Oberflächen sieht den Namen auch nicht. Wer ihn braucht, etwa für den direkten Start, bekommt ihn von `describe_command` zu einem Eintrag. Den Vergleich mit `command` macht der Server.
    - Beschriftung oder FQ-Name allein genügen, wenn sie unter den gerade angebotenen Einträgen eindeutig sind; Groß- und Kleinschreibung spielt keine Rolle. Sind sie es nicht, lehnt der Server ab und nennt die passenden Einträge mit ihren Kennungen.
    - Kennung und Beschriftung zusammen sind eine Absicherung: Heißt der Eintrag nicht mehr so, lehnt der Server ab und nennt den aktuellen Namen. So lässt sich in einem Skill „starte `menu-2`, Search Orders“ schreiben, ohne dass nach einer Änderung des Menüs stillschweigend etwas anderes startet.
 6. **Was startbar ist, steht in den Ergebnissen.** Jedes Ergebnis nennt die Commands, die die aktuelle Seite anbietet; `get_overview` nennt die der Startseite, samt den dynamischen Beschriftungen der Tiles (etwa Zähler offener Vorgänge).
+7. **Was ein Eintrag von selbst abschließt, steht am Eintrag** (seit 2026-12-11). Die Runtime kann einen Command beim Start ohne Seite ausführen und sofort mit einer Conclusion abschließen, und sie kann einen äußeren Command öffnen, den gemeinten darin ausführen und den äußeren danach abschließen (im Modell: compound command). Speichert die Conclusion, speichert der Start, ohne dass der Agent vorher etwas sieht oder abbrechen kann.
+   - `runsWithoutPage: true` und `autoConclusion`: Der gemeinte Command zeigt keine Seite und wird mit dieser Conclusion abgeschlossen.
+   - `within` und `withinAutoConclusion`: der FQ-Name des äußeren Commands und die Conclusion, mit der er danach abgeschlossen wird.
+   - Die Namen sind die des Modells (`SpeichernUndSchliessen`), nicht die Kennungen der Conclusion Actions. `cancel` steht für das Abbrechen: Was der Command geändert hat, wird verworfen.
+   - `describe_command` zu einem Eintrag nennt dieselben Angaben.
+   - Der Server fragt den Start wie die Runtime selbst ab, mit `CmdAction.configCompoundOuterCmdStartOrJustBasisCmdStart(null)` (seit 2026-12-11 öffentlich), und liest ihn aus.
+8. **Mehrfachausführung steht am Eintrag** (seit 2026-12-11). Sieht ein Eintrag sie vor (`CmdAction.isMultiExec()`), trägt er `perRow`: Sind mindestens zwei Zeilen ausgewählt, startet die Runtime den Command je Zeile einmal, nacheinander, jeden Lauf für sich und ohne gemeinsame Transaktion.
+   - `runs`: Zahl der Läufe, die ein Start jetzt auslösen würde (ab zwei ausgewählten Zeilen).
+   - `afterCancelledRun`: `continue`, wenn nach einem abgebrochenen Lauf die übrigen Zeilen noch laufen, sonst `stop`.
+   - `withoutPage`: Die Läufe zeigen keine Seite.
 
 ### Beschreibung
 
-- Zu jedem Command gibt es einen Beschreibungstext mit drei Teilen: Parameter, `user doc`, `tec doc`. Der Agent ruft ihn mit `describe_command` über den FQ-Namen ab. Er steht nicht in jedem Ergebnis.
+- Zu jedem Command gibt es einen Beschreibungstext mit drei Teilen: Parameter, `user doc`, `tec doc`. Der Agent ruft ihn mit `describe_command` ab, über einen Eintrag (`entry`, mit `handle` für den Eintrag einer Seite) oder über den FQ-Namen. Das Ergebnis nennt den FQ-Namen. Der Text steht nicht in jedem Ergebnis.
 - Der Text kommt als ein Stück aus dem Command-Modul (siehe [Zulieferung](#zulieferung-aus-generator-und-runtime)); der Server reicht ihn unverändert weiter und wertet ihn nicht aus.
 - Der Text ist in der Sprache der Entwickler verfasst, also deutsch, und wird nicht übersetzt.
 - Ohne die Zulieferung kennt die Runtime zu einem Command nur FQ-Name, Beschriftung, Typ, Icon, Farbe und einen Tooltip mit den Berechtigungen (etwa „RW 'Fuhrparkleiter' RW 'Disponent'“); Namen, Typen und Anzahl der Parameter kennt sie nicht.
@@ -141,6 +154,7 @@ Grundlage aus dem Modell: Ein Menüeintrag ist ein Command-Aufruf – der FQ-Nam
 - Format: Spaltennamen einmal, jede Zeile als Liste – zuerst die Position, dann die Zellentexte in der Reihenfolge der Spalten. Die Erklärung steht in der Beschreibung der Werkzeuge, nicht in jedem Ergebnis.
 - `get_rows` liefert einen Bereich (`from`, `to`) oder die Treffer einer Textsuche über die Spaltentexte, jeweils mit Position und mit derselben Obergrenze je Aufruf. Die Suche filtert nur, was der Agent sieht; Daten und Auswahl in der Runtime bleiben unberührt.
 - Sortieren bietet der Server nicht an.
+- **Master und Detail** (seit 2026-12-11): Hängen die Zeilen einer Tabelle an der Auswahl in einer anderen Tabelle der Seite, nennt sie diese unter `detailOf` und die Property des ausgewählten Objekts unter `via`. Der Server liest das aus der Runtime: Die Tabelle ist an einem Selection Controller angemeldet, dessen übergeordneter Controller der der Master-Tabelle ist (`TableComponent.getSelectionController()`, `SelectionController.getParentController()`). Für Formulare gibt es das noch nicht.
 
 ### Conclusion Actions
 
@@ -191,7 +205,7 @@ Der Satz ist klein, fest und für jede Anwendung gleich. Namen und Beschreibunge
 | Werkzeug | Eingaben | Wirkung | Verändert |
 | --- | --- | --- | --- |
 | `get_overview` | – | Startseite: verfügbare Commands mit ihren aktuellen Beschriftungen, dazu die offenen Commands | nein |
-| `describe_command` | `command` (FQ-Name) | Beschreibungstext des Commands | nein |
+| `describe_command` | `entry` (Kennung des Eintrags; mit `handle`, wenn die Seite eines offenen Commands ihn anbietet) oder `command` (FQ-Name) | FQ-Name und Beschreibungstext des Commands | nein |
 | `start_command` | eine von `entry` (Kennung des Eintrags), `label` (Beschriftung) oder `command` (FQ-Name); `handle`, wenn die Seite eines offenen Commands den Eintrag anbietet, ohne `handle` gilt die Startseite; optional `params` (Liste) für den direkten Start über `command`; optional `table` und `rows` (erst auswählen, dann starten; nur mit `handle`) | Startet aus dem Kontext oder direkt mit Werten; ein Command mit Seite bekommt ein Handle | ja |
 | `get_state` | `handle` | Zustand eines offenen Commands | nein |
 | `get_rows` | `handle`, `table`; optional `from` und `to` (Positionen); optional `search` (Text) | Zeilen einer Tabelle: ein Bereich, die Treffer einer Textsuche, oder beides | nein |
@@ -204,6 +218,7 @@ Der Satz ist klein, fest und für jede Anwendung gleich. Namen und Beschreibunge
 Grundsätze:
 
 - **Ein Ergebnis, eine Form.** Jedes Werkzeug außer `get_overview`, `describe_command` und `get_rows` liefert den Zustand nach dem Aufruf, in derselben Struktur wie `get_state`. Der Agent muss nach einer Aktion nicht eigens lesen.
+- **Nur was sich geändert hat.** Ein veränderndes Werkzeug lässt weg, was der Agent zu diesem Command schon bekommen hat und was seitdem gleich ist, siehe [Zustand](#zustand). `get_state` liefert immer alles.
 - **Lesen hat keine Nebenwirkung.** `get_overview`, `get_state`, `get_rows` und `describe_command` ändern nichts und sind entsprechend gekennzeichnet (`readOnlyHint`). `cancel_command` ist als verwerfend gekennzeichnet (`destructiveHint`).
 - **Fehler sind Ergebnisse.** Was der Agent korrigieren kann – Feld unbekannt, Conclusion Action nicht ausführbar, Command nicht startbar –, kommt als Ergebnis mit `isError` und einer Meldung, die sagt, was stattdessen möglich ist.
 - **Die Werkzeugliste ändert sich während einer Session nicht.**
@@ -222,10 +237,25 @@ Aufbau des Ergebnisses von `get_state` und der verändernden Werkzeuge:
 | `forms` | je Formular: Kennung, Titel, Felder mit Kennung, Beschriftung, Beschreibung, Wert, Art (Text, Datum mit Format, Auswahl mit Einträgen, Bild mit Adresse), editierbar, Fehlertext |
 | `charts` | je Diagramm: Titel und Rohdaten als Tabelle |
 | `html` | Inhalt einer HTML-Seite, falls die Seite eine ist |
-| `tables` | je Tabelle: Kennung, Titel, Spalten, Gesamtzahl der Zeilen, Zeilen als Texte mit ihrer Position, Auswahl, Summenzeile |
-| `commands` | Einträge, die die Seite anbietet: Kennung, FQ-Name, Beschriftung, Beschreibung, ausführbar. Der Typ des Commands (`SEARCH_CMD`, `GRAPH_OWNER_CMD`, …) steht nicht dabei: Was daraus folgt, zeigt der Zustand nach dem Start. |
+| `tables` | je Tabelle: Kennung, Titel, Master-Tabelle (`detailOf`, `via`), Spalten, Gesamtzahl der Zeilen, Zeilen als Texte mit ihrer Position, Auswahl, Summenzeile |
+| `commands` | Einträge, die die Seite anbietet: Kennung, Beschriftung, Beschreibung, ausführbar; dazu, was der Eintrag von selbst abschließt (`runsWithoutPage`, `autoConclusion`, `within`, `withinAutoConclusion`) und ob er je ausgewählter Zeile läuft (`perRow`). Der Typ des Commands (`SEARCH_CMD`, `GRAPH_OWNER_CMD`, …) steht nicht dabei: Was daraus folgt, zeigt der Zustand nach dem Start. |
 | `conclusionActions` | Kennung, Beschriftung, Icon, Standardaktion ja/nein, ausführbar |
 | `cancelable` | ob `cancel_command` jetzt möglich ist |
+| `unchanged` | Kennungen der Blöcke, die gleich sind wie im letzten Ergebnis zu diesem Command und deshalb fehlen |
+
+### Unveränderte Blöcke
+
+Der Zustand stand bisher in jedem Ergebnis vollständig. Seit 2026-12-11 merkt sich der Server je offenem Command, was er zuletzt geliefert hat (`SentState`), und lässt in den Ergebnissen der verändernden Werkzeuge weg, was gleich geblieben ist.
+
+- **Blöcke** sind jedes Formular, jede Tabelle, `commands`, `html` und `charts`. Verglichen wird die fertige Ausgabe, also was der Agent sieht.
+- Ein unveränderter Block fehlt im Ergebnis; seine Kennung steht unter `unchanged`, etwa `["form1", "Zuordnung", "commands"]`.
+- **Tabellen:** Zeilen und Auswahl werden getrennt verglichen. Sind Spalten, Gesamtzahl und die ersten Zeilen gleich und nur die Auswahl anders, kommt die Tabelle mit `unchangedRows: true`, der Auswahl und den ausgewählten Zeilen jenseits der ersten Zeilen.
+- Was ein Ergebnis weder ausschreibt noch unter `unchanged` nennt, gibt es auf der Seite nicht mehr.
+- Immer vollständig sind das erste Ergebnis zu einem Handle und jedes Ergebnis von `get_state`. Das ist der Weg für einen Agenten, der die weggelassenen Teile nicht mehr hat (gekürzter Kontext) oder nie hatte (zweiter Agent auf derselben Verbindung).
+- `command`, `page`, Meldungen, `openCommands`, `conclusionActions` und `cancelable` stehen immer da.
+- Einen Diff auf Zeilenebene gibt es nicht. Er bräuchte eine Kennung je Zeile, die die Position als Adresse ersetzt; zurückgestellt, siehe `feedback.md`.
+
+Gemessen an `fuhrpark` (2026-12-11, Größe des JSON-Texts): `select_rows` in der Trefferliste 3110 → 662 Bytes, OK in „Kilometerstand erfassen“ (Zustand von „Fahrzeug bearbeiten“) 4861 → 821 Bytes.
 
 ## Einstellungen an der AppFactory
 
@@ -301,6 +331,10 @@ Jede Stufe endet mit etwas, das sich von einem MCP-Client aus an der Testanwendu
 - **Upload** umgesetzt (2026-11-27), siehe „Dokumente, Bilder und Links“. Durchgespielt an `fuhrpark` mit `curl` (2026-11-27): „Fahrzeugdaten bearbeiten“, Datei an die Adresse des Felds „Bild“ geschickt, mit OK und „Speichern & Schließen“ gespeichert; das Fahrzeug zeigt danach den Dateinamen, die Datei ist über `UploadLocationRetrieve` abrufbar. Fehlerfälle (kein Dateiname, zu groß, Adresse zweimal benutzt) antworten wie beschrieben. Mit einem Harness noch nicht erprobt.
 - **`get_image`** umgesetzt (2026-11-27) als elftes Werkzeug. Durchgespielt an `fuhrpark` mit `curl` (2026-11-27): „Bild ansehen“ zeigt das Bildfeld mit `url` und Hinweis, `get_image` liefert das zuvor hochgeladene Bild unverändert als `image/jpeg`. Das Verkleinern ist nur für sich geprüft; mit einem Harness noch nicht erprobt.
 - **Zusammengesetzter Start** (2026-11-18): Ein Eintrag kann einen Command innerhalb eines anderen ausführen (im Modell: compound command; die Runtime öffnet den äußeren, führt den inneren aus und schließt den äußeren mit einer automatischen Conclusion). Der Eintrag nennt dann unter `command` den inneren Command, den seine Beschriftung meint, und unter `within` den äußeren; `start_command` findet ihn über den inneren FQ-Namen. Beispiel `simpleone`: „Print Order“ in der Suche ist `Print_Order` within `Order_MainDoc`. Die Runtime bietet dafür keine Abfrage; der Server ruft per Reflection `CmdAction.configCompoundOuterCmdStartOrJustBasisCmdStart(null)` auf. Wunsch an die Runtime: eine öffentliche Abfrage. Liefert ein Aufruf ein Dokument oder einen Link, entfällt die Meldung „ran without opening a page“. Mit Claude Code geprüft: suchen, Bestellung öffnen, Position ändern, drucken, speichern; Drucken aus der Suche über den inneren FQ-Namen.
+- **Unveränderte Blöcke, Handle mit Instanzkennung, Einträge ohne FQ-Namen** (2026-12-11): siehe „Unveränderte Blöcke“, „Mehrere offene Commands“ und „Starten“. Durchgespielt an `fuhrpark` mit einem Skript: Suche, Auswahl ändern, „Fahrzeug bearbeiten“, „Kilometerstand erfassen“ mit OK, `get_state`, `describe_command` über einen Eintrag, ein Handle mit fremder Instanzkennung, Abbruch ohne Speichern. Nicht erprobt: der Hinweis nach dem Ende wegen Leerlaufs (braucht 60 Minuten oder eine andere Einstellung).
+- **Automatischer Abschluss am Eintrag** (2026-12-11): siehe „Starten“, Punkt 7. Geprüft an `simpleone`, „Cmd flow tests“, an den Einträgen und mit `describe_command`; gestartet wurde keiner davon. Der zusammengesetzte Start ohne inneren Command erschien bisher als einfacher Eintrag.
+- **Master und Detail an Tabellen** (2026-12-11): siehe „Tabellen“. Geprüft an `simpleone`, „Complex Edit Order“: „Account Positions“ und „History“ nennen `OrderPosition`; nach `select_rows` dort lädt „History“ neu.
+- **Mehrfachausführung am Eintrag** (2026-12-11): siehe „Starten“, Punkt 8. Geprüft an `simpleone`, „Cmd flow tests“, an den Einträgen mit einer und mit drei ausgewählten Zeilen; gestartet wurde keiner davon.
 - **Conclusion-Kennungen und Handle** (2026-12-10): `action` ist der `conclusionName` der Runtime statt eines Hashes. Jedes Werkzeug, das in einem Command arbeitet, nennt dessen Handle; `switch_command` und der aktive Command sind entfallen, es bleiben zehn Werkzeuge. Durchgespielt an `fuhrpark` mit dem Skript: drei Commands nebeneinander, Aufrufe für verschiedene Handles gleichzeitig abgeschickt, Teilschritt sperrt die übrigen und nennt sein Handle, Abbruch des Teilschritts liefert den Zustand des Ausgangs-Commands, Abbruch eines eigenständigen Commands nur Meldung und `openCommands`. Gespeichert wurde dabei nichts.
 
 Befunde aus den Stufen:

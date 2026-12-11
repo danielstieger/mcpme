@@ -32,7 +32,7 @@ Ten tools, the same for every application:
 | Tool | Purpose |
 | --- | --- |
 | `get_overview` | Commands that can be started now, and the commands already open |
-| `describe_command` | Parameters and documentation of a command |
+| `describe_command` | Fully qualified name, parameters and documentation of a command, named by an entry or by that name |
 | `start_command` | Start a command from an entry, or directly with parameter values |
 | `get_state` | Page, messages, forms, tables, commands and conclusion actions of an open command |
 | `get_rows` | Rows of a table by range or text search |
@@ -42,9 +42,13 @@ Ten tools, the same for every application:
 | `conclude` | Run a conclusion action of the page, such as saving or moving on |
 | `cancel_command` | Cancel an open command |
 
-A started command stays open under a handle (`c1`, `c2`, …). Every tool that works in a command
+A started command stays open under a handle (`c1-k7f`, `c2-k7f`, …; the part after the dash names the
+session of the application, so a handle of an earlier session is recognised and refused with an
+explanation). Every tool that works in a command
 takes that handle, so calls for different open commands can be sent together. Every changing tool
-returns the state of the command it addressed or opened, so the agent does not have to ask again. Documents the application produces arrive as URLs, charts as their data. A file for an
+returns the state of the command it addressed or opened, so the agent does not have to ask again.
+What the agent already got for that command and what is the same since is left out and only listed
+under `unchanged`; `get_state` returns the complete state. Documents the application produces arrive as URLs, charts as their data. A file for an
 upload field goes the other way over HTTP: the field carries a one-time URL the agent sends the
 file to.
 

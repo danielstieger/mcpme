@@ -31,9 +31,12 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Eine Anwendungsinstanz: eine angemeldete Person mit ihrer ApplicationMDI. Je MCP-Session gibt es
@@ -91,6 +94,9 @@ public class AppInstance {
 
     private static final SecureRandom RANDOM = new SecureRandom();
 
+    /** Ein Handle, wie McpMainWindow es vergibt: Zähler, Bindestrich, Kennung der Anwendungsinstanz. */
+    private static final Pattern HANDLE = Pattern.compile("c\\d+-([a-z0-9]+)");
+
     private static final class DialogResult {
         final List<Map<String, Object>> messages = new ArrayList<>();
         boolean error;
@@ -108,6 +114,10 @@ public class AppInstance {
     private volatile String baseUrl;
     /** Ausgegebene Adressen zum Hochladen: Ticket -> Feld. Ein Ticket gilt für einen Upload. */
     private final Map<String, UploadTarget> uploadTickets = new LinkedHashMap<>();
+    /** Je offenem Command, was der Agent zuletzt dazu bekam; daran entscheidet sich, was ein Ergebnis weglässt. */
+    private final Map<McpCommandUi, SentState> sentStates = new IdentityHashMap<>();
+    /** Sagt dem Agenten einmal, dass diese Instanz eine frühere derselben MCP-Session ersetzt; sonst null. */
+    private String replacedNotice;
 
     /**
      * Meldet die Person an und startet die Anwendung für sie.
@@ -134,7 +144,7 @@ public class AppInstance {
             throw new LoginRefusedException(refused);
         }
 
-        mainWindow = new McpMainWindow();
+        mainWindow = new McpMainWindow(newInstanceTag());
         application = new ApplicationMDI(factory, mainWindow, appUiModule, jmxRegistration, platform);
         application.initializeApplication(null, serverName, userEnv, connectionInfo, "");
         DialogResult start = runPendingDialogs(false);
@@ -154,6 +164,36 @@ public class AppInstance {
 
     public long getLastUsedMillis() {
         return lastUsedMillis;
+    }
+
+    /**
+     * Diese Instanz ersetzt eine frühere derselben MCP-Session. Das nächste Ergebnis sagt es dem Agenten.
+     *
+     * @param why warum die frühere Instanz beendet wurde, als Satzteil nach "because"
+     */
+    public synchronized void replacesEarlierInstance(String why) {
+        replacedNotice = "This is a new session of the application: the previous one was closed because " + why
+                + ". " + LOST;
+    }
+
+    private static final String LOST = "The commands that were open in it are closed, their unsaved changes are "
+            + "lost and their handles are no longer valid.";
+
+    private static String newInstanceTag() {
+        String alphabet = "abcdefghijklmnopqrstuvwxyz0123456789";
+        StringBuilder tag = new StringBuilder();
+        for (int i = 0; i < 3; i++) {
+            tag.append(alphabet.charAt(RANDOM.nextInt(alphabet.length())));
+        }
+        return tag.toString();
+    }
+
+    /** Hängt den Hinweis auf die ersetzte Instanz an die Meldungen eines Ergebnisses; er kommt einmal. */
+    private void addReplacedNotice(List<Map<String, Object>> messages) {
+        if (replacedNotice != null) {
+            messages.add(0, message("hint", replacedNotice));
+            replacedNotice = null;
+        }
     }
 
     /** @param baseUrl Adresse der Webanwendung ohne Schrägstrich am Ende, wie der Client sie sieht */
@@ -191,17 +231,18 @@ public class AppInstance {
         }
         result.put("commands", commands);
         result.put("openCommands", openCommands());
+        addReplacedNotice(dialogs.messages);
         if (!dialogs.messages.isEmpty()) {
             result.put("messages", dialogs.messages);
         }
         return new Outcome(result, dialogs.error);
     }
 
-    /** Zustand eines offenen Commands. Ändert nichts. */
+    /** Zustand eines offenen Commands, vollständig. Ändert nichts. */
     public synchronized Outcome state(String handle) {
         touch();
         McpCommandUi ui = address(handle);
-        return outcome(runPendingDialogs(false), ui, new Before());
+        return outcome(runPendingDialogs(false), ui, new Before(), true);
     }
 
     // ---- Werkzeuge: Commands starten -------------------------------------------------------------
@@ -247,20 +288,53 @@ public class AppInstance {
     /** Die Beschreibung eines Commands aus seinem Command-Modul: Parameter, user doc, tec doc. */
     public synchronized Outcome describeCommand(String commandFqName) {
         touch();
-        String description = descriptionOf(commandFqName.trim());
+        return new Outcome(description(commandFqName.trim()), false);
+    }
+
+    /**
+     * Die Beschreibung des Commands hinter einem Eintrag. Die Einträge nennen den FQ-Namen nicht; hier
+     * erfährt ihn der Agent, zusammen mit der Beschreibung.
+     *
+     * @param handle der offene Command, dessen Seite den Eintrag anbietet, oder null für die Startseite
+     */
+    public synchronized Outcome describeEntry(String handle, String entryId) {
+        touch();
+        McpCommandUi from = handle == null ? null : address(handle);
+        List<Entry> available = from == null ? startEntries() : new PageView(from).getEntries();
+        for (Entry entry : available) {
+            if (entry.id.equalsIgnoreCase(entryId.trim())) {
+                Map<String, Object> result = new LinkedHashMap<>();
+                result.put("entry", entry.id);
+                result.put("label", entry.label());
+                result.putAll(description(entry.command()));
+                result.putAll(entry.startInfo());
+                return new Outcome(result, false);
+            }
+        }
+        throw new Refusal((from == null ? "The start page" : "The page of '" + from.getHandle() + "'")
+                + " has no entry '" + entryId + "' right now. " + (from == null
+                ? "Call get_overview for its entries. An entry that the page of an open command offers needs "
+                        + "'handle', the handle of that command."
+                : "Call get_state for its entries. An entry of the start page is described without 'handle'."));
+    }
+
+    private Map<String, Object> description(String commandFqName) {
+        String description = descriptionOf(commandFqName);
         if (description == null) {
-            throw new Refusal("Unknown command '" + commandFqName + "'. Use the fully qualified name as listed by "
-                    + "get_overview or in the state.");
+            throw new Refusal("Unknown command '" + commandFqName + "'. " + FQ_NAME_HINT);
         }
         Map<String, Object> result = new LinkedHashMap<>();
-        result.put("command", commandFqName.trim());
+        result.put("command", commandFqName);
         if (description.isBlank()) {
             result.put("note", "The application provides no description for this command.");
         } else {
             result.put("description", description.strip());
         }
-        return new Outcome(result, false);
+        return result;
     }
+
+    private static final String FQ_NAME_HINT = "Use the fully qualified name; describe_command returns it for an "
+            + "entry of the start page or of a page.";
 
     /** Der Beschreibungstext, leer, wenn das Modul keinen liefert, oder null bei unbekanntem Command. */
     private String descriptionOf(String commandFqName) {
@@ -304,8 +378,7 @@ public class AppInstance {
             ownSession = module.isCommandType(commandFqName, IOFXCommand.OFXCmdTyp.SEARCH_CMD,
                     IOFXCommand.OFXCmdTyp.GRAPH_OWNER_CMD, IOFXCommand.OFXCmdTyp.GRAPH_OWNER_CMD_MODAL);
         } catch (RuntimeException e) {
-            throw new Refusal("Unknown command '" + commandFqName + "'. Use the fully qualified name as listed by "
-                    + "get_overview or in the state.");
+            throw new Refusal("Unknown command '" + commandFqName + "'. " + FQ_NAME_HINT);
         }
         if (!ownSession) {
             throw new Refusal("'" + commandFqName + "' works on the data of the command it is started from "
@@ -613,6 +686,14 @@ public class AppInstance {
      * @param addressed der Command, den der Aufruf angesprochen hat, oder null bei einem Start von der Startseite
      */
     private Outcome outcome(DialogResult dialogs, McpCommandUi addressed, Before before) {
+        return outcome(dialogs, addressed, before, false);
+    }
+
+    /**
+     * @param full den Zustand vollständig liefern; sonst steht, was der Agent zu diesem Command schon
+     *             bekommen hat und was seitdem gleich ist, nur unter 'unchanged' (siehe {@link SentState})
+     */
+    private Outcome outcome(DialogResult dialogs, McpCommandUi addressed, Before before, boolean full) {
         List<McpCommandUi> open = allOpen();
         McpCommandUi front = mainWindow.getActiveCommandUi();
         boolean addressedClosed = addressed != null && !open.contains(addressed);
@@ -631,6 +712,7 @@ public class AppInstance {
         }
 
         Map<String, Object> state = new LinkedHashMap<>();
+        addReplacedNotice(dialogs.messages);
         if (!dialogs.messages.isEmpty()) {
             state.put("messages", dialogs.messages);
         }
@@ -643,6 +725,7 @@ public class AppInstance {
 
         // Adressen zum Hochladen gelten, solange ihr Command offen ist und seine Seite das Feld noch zeigt.
         uploadTickets.values().removeIf(target -> !open.contains(target.ui()));
+        sentStates.keySet().removeIf(ui -> !open.contains(ui));
 
         if (subject != null) {
             PageView page = new PageView(subject);
@@ -650,6 +733,8 @@ public class AppInstance {
                     && page.field(target.fieldId()) != target.editor());
             page.describeInto(state, factory.getMaxRowsPerTable(), factory.isShowFolded(),
                     subject == blockingUi(), (fieldId, editor) -> fileInfo(subject, fieldId, editor));
+            sentStates.computeIfAbsent(subject, ui -> new SentState())
+                    .apply(state, factory.getMaxRowsPerTable(), full);
         } else if (open.isEmpty()) {
             note += " No command is open. Call get_overview to see what can be started.";
         }
@@ -722,6 +807,15 @@ public class AppInstance {
             }
         }
         if (addressed == null) {
+            Matcher earlier = HANDLE.matcher(handle.trim().toLowerCase());
+            if (earlier.matches() && !earlier.group(1).equals(mainWindow.getInstanceTag())) {
+                // Das Handle stammt aus einer früheren Instanz: Leerlauf, Neustart oder neues Deployment.
+                replacedNotice = null;
+                throw new Refusal("The handle '" + handle + "' belongs to an earlier session of the application. "
+                        + "That session has ended: it was idle for more than " + factory.getSessionIdleMinutes()
+                        + " minutes, or the server was restarted or redeployed. " + LOST
+                        + " This is a new session. " + openHint());
+            }
             throw new Refusal("There is no open command '" + handle + "'. " + openHint());
         }
         McpCommandUi blocking = blockingUi();

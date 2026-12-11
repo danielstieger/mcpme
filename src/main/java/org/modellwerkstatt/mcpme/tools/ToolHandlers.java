@@ -94,7 +94,7 @@ public class ToolHandlers {
                 case ToolCatalog.START_COMMAND:
                     return result(startCommand(instance, args));
                 case ToolCatalog.DESCRIBE_COMMAND:
-                    return result(instance.describeCommand((String) args.get("command")));
+                    return result(describeCommand(instance, args));
                 case ToolCatalog.GET_ROWS:
                     return result(instance.rows(handle, (String) args.get("table"), integer(args, "from"), integer(args, "to"),
                             (String) args.get("search")));
@@ -136,6 +136,19 @@ public class ToolHandlers {
         String name = client.name() == null ? "" : client.name();
         String version = client.version() == null ? "" : client.version();
         return (name + " " + version).trim();
+    }
+
+    private static AppInstance.Outcome describeCommand(AppInstance instance, Map<String, Object> args) {
+        String entry = (String) args.get("entry");
+        String command = (String) args.get("command");
+        if (entry != null) {
+            return instance.describeEntry((String) args.get("handle"), entry);
+        }
+        if (command == null) {
+            throw new AppInstance.Refusal("Name the command: 'entry' (with 'handle' for an entry of a page) or "
+                    + "'command', the fully qualified name.");
+        }
+        return instance.describeCommand(command);
     }
 
     @SuppressWarnings("unchecked")

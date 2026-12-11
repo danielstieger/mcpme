@@ -106,7 +106,8 @@ public class McpmeServlet extends HttpServlet {
         String appInfo = application == null ? "no application" : application.getAppNameAndVersion();
         mcpServer = McpServer.sync(transport)
                 .serverInfo(SERVER_NAME, SERVER_VERSION)
-                .instructions(instructions(appInfo))
+                .instructions(instructions(appInfo,
+                        application == null ? 0 : application.getFactory().getSessionIdleMinutes()))
                 .capabilities(McpSchema.ServerCapabilities.builder().tools(false).build())
                 .tools(tools)
                 .build();
@@ -312,18 +313,22 @@ public class McpmeServlet extends HttpServlet {
         }
     }
 
-    private static String instructions(String appInfo) {
+    private static String instructions(String appInfo, int idleMinutes) {
         return "This server operates the business application '" + appInfo + "' on behalf of the signed-in person, "
                 + "with that person's permissions. "
                 + "The application consists of commands. Call get_overview to see which commands can be started. "
                 + "A started command stays open under a handle until it is completed or cancelled; several can "
                 + "be open at once. Every tool that works in a command takes that handle and returns the "
-                + "command's state. While a command is marked 'mustCompleteFirst', only it can be operated. "
+                + "command's state, without the parts that are unchanged since the last result for that "
+                + "command; get_state returns all of it. "
+                + "While a command is marked 'mustCompleteFirst', only it can be operated. "
                 + "Conclusion actions are the steps that complete or advance the current page of a command "
                 + "(in the application's model: page conclusions). "
                 + "All calls over one connection share one session of the application with the same open "
                 + "commands. Agents that share a connection, for example subagents, see and "
-                + "change the same session, so let only one agent at a time operate the application.";
+                + "change the same session, so let only one agent at a time operate the application."
+                + (idleMinutes <= 0 ? "" : " After " + idleMinutes + " minutes without a call the server "
+                + "ends the session: open commands are closed and their unsaved changes are lost.");
     }
 
     /** Init-Parameter; ein nicht ersetzter Platzhalter der web.xml-Vorlage gilt als nicht gesetzt. */

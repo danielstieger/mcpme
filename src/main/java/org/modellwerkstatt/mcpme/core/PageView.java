@@ -1,9 +1,12 @@
 package org.modellwerkstatt.mcpme.core;
 
 import org.modellwerkstatt.dataux.runtime.core.ICommandContainer;
+import org.modellwerkstatt.dataux.runtime.core.ISelectionController;
+import org.modellwerkstatt.dataux.runtime.core.SelectionController;
 import org.modellwerkstatt.dataux.runtime.extensions.IDlgt;
 import org.modellwerkstatt.dataux.runtime.genspecification.CmdAction;
 import org.modellwerkstatt.dataux.runtime.genspecification.MenuAction;
+import org.modellwerkstatt.dataux.runtime.genspecification.TableComponent;
 import org.modellwerkstatt.mcpme.ui.McpChoiceEditor;
 import org.modellwerkstatt.mcpme.ui.McpCommandUi;
 import org.modellwerkstatt.mcpme.ui.McpDateEditor;
@@ -470,6 +473,12 @@ public class PageView {
         result.put("table", info.id);
         putIfText(result, "title", table.isRoot() ? "" : table.getTitleText());
         putIfText(result, "group", info.group);
+        TableInfo master = masterOf(info);
+        if (master != null) {
+            // Die Zeilen hängen an der Auswahl in der anderen Tabelle und laden neu, wenn sie sich ändert.
+            result.put("detailOf", master.id);
+            putIfText(result, "via", selectionController(info).getBoundToProperty());
+        }
 
         result.put("columns", columnLabels(table, showFolded));
         result.put("rowCount", table.getRowCount());
@@ -491,6 +500,34 @@ public class PageView {
         putIfText(result, "summary", table.getTableSummary());
         putIfText(result, "selectionSummary", table.getSelectionSummary());
         return result;
+    }
+
+    /** Der Selection Controller der Runtime, bei dem die Tabelle angemeldet ist, oder null. */
+    private static SelectionController selectionController(TableInfo info) {
+        if (info.table.getController() instanceof TableComponent<?> component) {
+            ISelectionController controller = component.getSelectionController();
+            return controller instanceof SelectionController selectionController ? selectionController : null;
+        }
+        return null;
+    }
+
+    /**
+     * Die Tabelle der Seite, von deren Auswahl die Zeilen dieser Tabelle abhängen, oder null. Die Runtime
+     * bindet eine Detail-Tabelle an eine Property des ausgewählten Objekts im übergeordneten Selection
+     * Controller; Master ist die Tabelle, die an diesem angemeldet ist.
+     */
+    private TableInfo masterOf(TableInfo info) {
+        SelectionController own = selectionController(info);
+        SelectionController parent = own == null ? null : own.getParentController();
+        if (parent == null) {
+            return null;
+        }
+        for (TableInfo other : tables) {
+            if (other != info && selectionController(other) == parent) {
+                return other;
+            }
+        }
+        return null;
     }
 
     private static List<Object> row(McpTableForm<?> table, int position, boolean showFolded) {
