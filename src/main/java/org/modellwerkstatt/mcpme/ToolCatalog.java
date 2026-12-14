@@ -26,9 +26,14 @@ public final class ToolCatalog {
     public static final String SELECT_ROWS = "select_rows";
     public static final String CONCLUDE = "conclude";
     public static final String CANCEL_COMMAND = "cancel_command";
+    public static final String END_APPINSTANCE = "end_appinstance";
 
     private static final String HANDLE = "Handle of the open command, as listed under 'openCommands', for "
-            + "example 'c1-k7f'.";
+            + "example 'agent1-k7f-c1'.";
+
+    private static final String APPINSTANCE = "Appinstance to work in, 'agent1' to 'agent6' by default. Only for a "
+            + "call without 'handle', and only when you use more than one appinstance; a handle names its "
+            + "appinstance itself.";
 
     private ToolCatalog() {
     }
@@ -39,10 +44,22 @@ public final class ToolCatalog {
         tools.add(tool(GET_OVERVIEW, "Get overview",
                 "Returns the entry points of the application: the commands that can be started right now, "
                         + "with their current labels, and the commands that are already open. Call this first. "
-                        + "Open commands belong to the connection, not to the caller: subagents on the same "
-                        + "connection share them, so only one agent at a time should operate the application.",
+                        + "Open commands live in an appinstance: an instance of the application that runs "
+                        + "for the signed-in person, with its own open commands. It does not belong to the "
+                        + "connection: it is still there after a reconnect. Only one agent at a time can "
+                        + "operate an appinstance. Agents that work in parallel, for example subagents, each "
+                        + "take one of their own: they are named 'agent1', 'agent2' and so on, and "
+                        + "'application.limits' says how many there are. Tell each subagent its name; it "
+                        + "gives the name with every call that has no handle. 'application.appinstance' "
+                        + "names the one a result comes from, and every handle begins with that name. "
+                        + "End an appinstance with end_appinstance when the work in it is done.",
                 readOnly(),
-                schema(props(), List.of())));
+                schema(props(
+                        "appinstance", string("Appinstance to work in, 'agent1' to 'agent6' by default; it "
+                                + "is started if it does not run yet. Leave it out if you are the only "
+                                + "agent: you then work in the only appinstance of the person, and 'agent1' "
+                                + "is started if there is none.")),
+                        List.of())));
 
         tools.add(tool(DESCRIBE_COMMAND, "Describe command",
                 "Returns the description of a command: its fully qualified name, its parameters in "
@@ -56,11 +73,14 @@ public final class ToolCatalog {
                         "entry", string("Identifier of the entry, for example 'menu-2' or 'page-1'."),
                         "handle", string("Handle of the open command whose page offers the entry. Leave it "
                                 + "out for an entry of the start page."),
-                        "command", string("Fully qualified name of the command, instead of 'entry'.")),
+                        "command", string("Fully qualified name of the command, instead of 'entry'."),
+                        "appinstance", string(APPINSTANCE)),
                         List.of())));
 
         tools.add(tool(START_COMMAND, "Start command",
                 "Starts a command. A command that opens a page gets a handle; the result is its state. "
+                        + "A command runs only once with the same parameters: if it is already open, it is "
+                        + "not started again, and the result names its handle and returns its state. "
                         + "From the start page: name an entry that get_overview offers. "
                         + "From an open command: give its 'handle' and name an entry that its page offers. "
                         + "An entry is named by 'entry' (its identifier, always unambiguous), by 'label' or by "
@@ -68,6 +88,10 @@ public final class ToolCatalog {
                         + "label and command only work if they match exactly one entry. The command "
                         + "takes its arguments from the entry and from the current row selection. Give 'entry' "
                         + "together with 'label' to make sure the entry is still the one you mean. "
+                        + "The application can change a selection at any time: it selects the first row when "
+                        + "a table loads, and any command may select other rows. A table then shows "
+                        + "'selectionBy': 'application'. An entry that would run on rows you did not select "
+                        + "yourself is refused; give 'table' and 'rows' with the call to name the rows. "
                         + "Some entries complete commands by themselves, without asking. An entry with "
                         + "'runsWithoutPage' shows no page: its command runs and is completed at once with "
                         + "the conclusion action named in 'autoConclusion'. An entry with 'within' runs its "
@@ -97,7 +121,8 @@ public final class ToolCatalog {
                         "table", string("Table of the open command whose rows are selected before the command "
                                 + "starts."),
                         "rows", array("Positions of the rows to select in 'table' before the command starts.",
-                                Map.of("type", "integer"))),
+                                Map.of("type", "integer")),
+                        "appinstance", string(APPINSTANCE)),
                         List.of())));
 
         tools.add(tool(GET_STATE, "Get state",
@@ -165,7 +190,9 @@ public final class ToolCatalog {
                         List.of("handle", "fields"))));
 
         tools.add(tool(SELECT_ROWS, "Select rows",
-                "Sets the row selection of a table of an open command. Dependent tables and forms reload "
+                "Sets the row selection of a table of an open command. A table marked 'selectionBy': "
+                        + "'application' has a selection you did not make; setting it makes it yours. "
+                        + "Dependent tables and forms reload "
                         + "for the new selection, and the commands the page offers become startable or not "
                         + "accordingly. A table with 'detailOf' shows the details of the row selected in the "
                         + "table named there ('via' is the property of that row it lists) and reloads when "
@@ -201,6 +228,20 @@ public final class ToolCatalog {
                         "handle", string(HANDLE),
                         "discard_changes", bool("Confirms that unsaved changes are discarded.")),
                         List.of("handle"))));
+
+        tools.add(tool(END_APPINSTANCE, "End appinstance",
+                "Ends an appinstance: closes its open commands and shuts it down. Call it when your work in "
+                        + "the appinstance is done, so that it does not stay behind; a subagent ends its own "
+                        + "before it reports back. Commands with unsaved changes are only closed with "
+                        + "'discard_changes' set to true; the changes are then lost. Ending is not needed to "
+                        + "save anything: what a command saved stays saved. A later call starts the "
+                        + "appinstance again, without open commands.",
+                changing(true),
+                schema(props(
+                        "appinstance", string("Appinstance to end, for example 'agent2'. Leave it out if the "
+                                + "person has only one."),
+                        "discard_changes", bool("Confirms that unsaved changes are discarded.")),
+                        List.of())));
 
         return tools;
     }

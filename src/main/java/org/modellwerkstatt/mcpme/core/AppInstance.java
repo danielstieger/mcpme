@@ -35,12 +35,10 @@ import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
- * Eine Anwendungsinstanz: eine angemeldete Person mit ihrer ApplicationMDI. Je MCP-Session gibt es
- * genau eine.
+ * Eine Anwendungsinstanz (für den Agenten: appinstance): eine angemeldete Person mit ihrer ApplicationMDI.
+ * Sie gehört der Person, nicht einer Verbindung; McpAppLoader führt sie je Person und Kennung.
  *
  * Die Runtime erwartet, dass alle Aufrufe nacheinander ankommen. Deshalb sind alle öffentlichen
  * Methoden synchronisiert: Je Instanz ist höchstens ein Werkzeugaufruf in Arbeit.
@@ -94,45 +92,49 @@ public class AppInstance {
 
     private static final SecureRandom RANDOM = new SecureRandom();
 
-    /** Ein Handle, wie McpMainWindow es vergibt: Zähler, Bindestrich, Kennung der Anwendungsinstanz. */
-    private static final Pattern HANDLE = Pattern.compile("c\\d+-([a-z0-9]+)");
-
     private static final class DialogResult {
         final List<Map<String, Object>> messages = new ArrayList<>();
         boolean error;
         boolean questionDeclined;
     }
 
-    private final String sessionId;
+    /** Name der Instanz unter denen ihrer Person, etwa agent1; der Agent sieht ihn als 'appinstance'. */
+    private final String tag;
+    /** Name und ein zufälliges Stück, etwa agent1-k7f; so beginnen die Handles dieser Instanz. */
+    private final String handleTag;
+    /** Der Benutzername, wie ihn die Anmeldung festgestellt hat; nur dieser Person gehört die Instanz. */
+    private final String signedInUser;
     private final McpAppFactory factory;
     private final UserEnvironmentInformation userEnv;
     private final McpMainWindow mainWindow;
     private final ApplicationMDI application;
     private volatile long lastUsedMillis;
     private boolean shutDown;
-    /** Adresse der Webanwendung, wie der Client sie sieht; aus dem letzten Request der Session. */
+    /** Adresse der Webanwendung, wie der Client sie sieht; aus dem letzten Aufruf. */
     private volatile String baseUrl;
     /** Ausgegebene Adressen zum Hochladen: Ticket -> Feld. Ein Ticket gilt für einen Upload. */
     private final Map<String, UploadTarget> uploadTickets = new LinkedHashMap<>();
     /** Je offenem Command, was der Agent zuletzt dazu bekam; daran entscheidet sich, was ein Ergebnis weglässt. */
     private final Map<McpCommandUi, SentState> sentStates = new IdentityHashMap<>();
-    /** Sagt dem Agenten einmal, dass diese Instanz eine frühere derselben MCP-Session ersetzt; sonst null. */
-    private String replacedNotice;
 
     /**
      * Meldet die Person an und startet die Anwendung für sie.
      *
-     * @param harness Name und Version des MCP-Clients, soweit bekannt
+     * @param tag       Name der Instanz, eindeutig unter denen dieser Person
+     * @param handleTag womit die Handles dieser Instanz beginnen: der Name und ein zufälliges Stück
+     * @param harness Name und Version des MCP-Clients, der sie gestartet hat, soweit bekannt
      * @throws LoginRefusedException wenn die Anwendung die Anmeldung ablehnt
      */
-    public AppInstance(String sessionId, String userName, String harness, McpAppFactory factory,
+    public AppInstance(String tag, String handleTag, String userName, String harness, McpAppFactory factory,
                        IGenAppUiModule appUiModule, AppJmxRegistration jmxRegistration, String serverName) {
-        this.sessionId = sessionId;
+        this.tag = tag;
+        this.handleTag = handleTag;
+        this.signedInUser = userName;
         this.factory = factory;
         this.lastUsedMillis = System.currentTimeMillis();
 
         IOFXCoreReporter.MoWarePlatform platform = factory.getMowarePlatform();
-        String connectionInfo = DEVICE_NAME + " " + sessionId;
+        String connectionInfo = DEVICE_NAME + " " + tag;
 
         userEnv = new UserEnvironmentInformation();
         String deviceId = LocalDateTime.now().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME);
@@ -144,7 +146,7 @@ public class AppInstance {
             throw new LoginRefusedException(refused);
         }
 
-        mainWindow = new McpMainWindow(newInstanceTag());
+        mainWindow = new McpMainWindow(handleTag);
         application = new ApplicationMDI(factory, mainWindow, appUiModule, jmxRegistration, platform);
         application.initializeApplication(null, serverName, userEnv, connectionInfo, "");
         DialogResult start = runPendingDialogs(false);
@@ -154,46 +156,29 @@ public class AppInstance {
             shutDown = true;
             throw new IllegalStateException("Application start failed: " + start.messages);
         }
-        Dux.hl("application started for user '" + userEnv.getUserName() + "' in session " + sessionId
+        Dux.hl("application started for user '" + userEnv.getUserName() + "' in appinstance " + getName()
                 + " (" + harness + ")");
     }
 
-    public String getSessionId() {
-        return sessionId;
+    public String getTag() {
+        return tag;
+    }
+
+    public String getHandleTag() {
+        return handleTag;
+    }
+
+    /** Person und Kennung, für das Protokoll. */
+    public String getName() {
+        return signedInUser + "/" + tag;
+    }
+
+    public String getSignedInUser() {
+        return signedInUser;
     }
 
     public long getLastUsedMillis() {
         return lastUsedMillis;
-    }
-
-    /**
-     * Diese Instanz ersetzt eine frühere derselben MCP-Session. Das nächste Ergebnis sagt es dem Agenten.
-     *
-     * @param why warum die frühere Instanz beendet wurde, als Satzteil nach "because"
-     */
-    public synchronized void replacesEarlierInstance(String why) {
-        replacedNotice = "This is a new session of the application: the previous one was closed because " + why
-                + ". " + LOST;
-    }
-
-    private static final String LOST = "The commands that were open in it are closed, their unsaved changes are "
-            + "lost and their handles are no longer valid.";
-
-    private static String newInstanceTag() {
-        String alphabet = "abcdefghijklmnopqrstuvwxyz0123456789";
-        StringBuilder tag = new StringBuilder();
-        for (int i = 0; i < 3; i++) {
-            tag.append(alphabet.charAt(RANDOM.nextInt(alphabet.length())));
-        }
-        return tag.toString();
-    }
-
-    /** Hängt den Hinweis auf die ersetzte Instanz an die Meldungen eines Ergebnisses; er kommt einmal. */
-    private void addReplacedNotice(List<Map<String, Object>> messages) {
-        if (replacedNotice != null) {
-            messages.add(0, message("hint", replacedNotice));
-            replacedNotice = null;
-        }
     }
 
     /** @param baseUrl Adresse der Webanwendung ohne Schrägstrich am Ende, wie der Client sie sieht */
@@ -218,6 +203,11 @@ public class AppInstance {
             app.put("status", mainWindow.getDynamicTitle());
         }
         app.put("user", userEnv.getUserName());
+        app.put("appinstance", tag);
+        Map<String, Object> limits = new LinkedHashMap<>();
+        limits.put("appinstances", factory.getMaxAppInstancesPerUser());
+        limits.put("openCommandsPerAppinstance", factory.getMaxOpenCommands());
+        app.put("limits", limits);
 
         List<Map<String, Object>> commands = new ArrayList<>();
         for (Entry entry : startEntries()) {
@@ -231,7 +221,6 @@ public class AppInstance {
         }
         result.put("commands", commands);
         result.put("openCommands", openCommands());
-        addReplacedNotice(dialogs.messages);
         if (!dialogs.messages.isEmpty()) {
             result.put("messages", dialogs.messages);
         }
@@ -280,9 +269,37 @@ public class AppInstance {
             throw new Refusal("'" + entry.label() + "' (" + entry.id + ") cannot be started right now. "
                     + "The person's permissions, the state of the data or the current selection do not allow it.");
         }
+        if (from != null) {
+            refuseInheritedSelection(new PageView(from), entry);
+        }
 
+        mainWindow.takeFocusedTab();
         entry.action.startCommand();
-        return outcomeAfterStart(from, before, entry.label());
+        return outcomeAfterStart(from, before, entry.label(), entry.command());
+    }
+
+    /**
+     * Ein Eintrag wirkt auf die ausgewählten Zeilen. Hat die Anwendung sie ausgewählt und nicht der Agent,
+     * startet der Server nicht: Der Agent soll die Zeilen nennen, statt eine Auswahl zu erben, die er
+     * vielleicht nicht bemerkt hat. Mit 'table' und 'rows' im Aufruf ist die Auswahl seine.
+     */
+    private void refuseInheritedSelection(PageView page, Entry entry) {
+        String tableId = page.tableWithInheritedSelection(entry);
+        if (tableId == null) {
+            return;
+        }
+        List<Integer> positions = page.table(tableId).selectedPositions();
+        List<String> rows = new ArrayList<>();
+        for (int position : positions) {
+            if (rows.size() == 3) {
+                rows.add("…");
+                break;
+            }
+            rows.add(position + " '" + page.rowText(tableId, position) + "'");
+        }
+        throw new Refusal("'" + entry.label() + "' (" + entry.id + ") would run on the selected rows of table '"
+                + tableId + "': " + String.join(", ", rows) + ". The application selected them, not you. "
+                + "Nothing was started. Call start_command again with 'table' and 'rows' to name the rows you mean.");
     }
 
     /** Die Beschreibung eines Commands aus seinem Command-Modul: Parameter, user doc, tec doc. */
@@ -412,14 +429,29 @@ public class AppInstance {
         }
 
         Before before = new Before();
+        mainWindow.takeFocusedTab();
         application.receiveAndProcess(new BasisCmdStart(commandFqName, args));
-        return outcomeAfterStart(null, before, commandFqName);
+        return outcomeAfterStart(null, before, commandFqName, commandFqName);
     }
 
-    private Outcome outcomeAfterStart(McpCommandUi from, Before before, String what) {
+    /**
+     * @param what          wie der Agent das Gestartete genannt bekommt: Beschriftung oder FQ-Name
+     * @param commandFqName der Command, den der Start meint
+     */
+    private Outcome outcomeAfterStart(McpCommandUi from, Before before, String what, String commandFqName) {
         DialogResult dialogs = runPendingDialogs(false);
         McpCommandUi front = mainWindow.getActiveCommandUi();
         boolean opened = front != null && !before.open.contains(front);
+        McpCommandUi focused = mainWindow.takeFocusedTab();
+        if (!opened && focused != null && focused != from && before.open.contains(focused)
+                && allOpen().contains(focused) && String.valueOf(focused.getContainer()).equals(commandFqName)) {
+            // Die Runtime startet einen Command mit denselben Parametern kein zweites Mal (isSameInstanceRunningThenFocus);
+            // sie holt den laufenden nach vorn. Der Agent bekommt dessen Handle und Zustand.
+            dialogs.messages.add(message("info", "'" + what + "' was not started again: it is already open as '"
+                    + focused.getHandle() + "', and a command runs only once with the same parameters. This is "
+                    + "its state."));
+            return outcome(dialogs, focused, before, true);
+        }
         if (!opened && dialogs.messages.isEmpty() && !mainWindow.hasDocuments()) {
             dialogs.messages.add(message("info", "'" + what + "' ran without opening a page."));
         }
@@ -554,7 +586,7 @@ public class AppInstance {
         String value = UploadStore.store(fileName, content, factory.getUploadFsLocationStore(),
                 factory.getUploadMaxSize());
         target.editor().setValueFromAgent(value);
-        Dux.hl("file '" + fileName + "' uploaded for field '" + target.fieldId() + "' in session " + sessionId);
+        Dux.hl("file '" + fileName + "' uploaded for field '" + target.fieldId() + "' in appinstance " + getName());
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("field", target.fieldId());
@@ -659,6 +691,51 @@ public class AppInstance {
     // ---- Ende ------------------------------------------------------------------------------------
 
     /** Beendet alle offenen Commands ohne Rückfrage und fährt die Instanz herunter. */
+    /** Ob ein Command offen ist. Ohne Sperre lesbar: Der Aufräumer fragt nur vorab, ob es etwas zu verlieren gibt. */
+    public boolean hasOpenCommands() {
+        return !mainWindow.getOpenCommandUis().isEmpty() || mainWindow.getPromptUi() != null;
+    }
+
+    /**
+     * Fährt die Instanz herunter, wenn sie länger ohne Aufruf ist, als für ihren Zustand gilt. Die Entscheidung
+     * fällt unter der Sperre der Instanz, also nicht mitten in einem Aufruf.
+     *
+     * @param emptyLimitMillis Frist ohne offenen Command
+     * @param limitMillis      Frist mit offenen Commands
+     * @return ob die Instanz jetzt heruntergefahren ist
+     */
+    public synchronized boolean shutdownIfIdle(long emptyLimitMillis, long limitMillis) {
+        long idle = System.currentTimeMillis() - lastUsedMillis;
+        if (!shutDown && idle > (hasOpenCommands() ? limitMillis : emptyLimitMillis)) {
+            shutdown();
+        }
+        return shutDown;
+    }
+
+    /**
+     * Der Agent beendet die Instanz: schließt ihre offenen Commands und fährt sie herunter.
+     *
+     * @param discardChanges ob ungespeicherte Änderungen verloren gehen dürfen
+     * @return die Commands, die dabei geschlossen wurden
+     * @throws Refusal wenn ein Command ungespeicherte Änderungen hat und discardChanges fehlt
+     */
+    public synchronized List<Map<String, Object>> end(boolean discardChanges) {
+        List<String> unsaved = new ArrayList<>();
+        for (McpCommandUi ui : allOpen()) {
+            if (hasUnsavedChanges(ui)) {
+                unsaved.add(ui.getHandle() + " '" + ui.getWindowTitle().strip() + "'");
+            }
+        }
+        if (!unsaved.isEmpty() && !discardChanges) {
+            throw new Refusal("The appinstance '" + tag + "' has open commands with unsaved changes: "
+                    + String.join(", ", unsaved) + ". Save them first, or end it with 'discard_changes' set to "
+                    + "true; the changes are then lost.");
+        }
+        List<Map<String, Object>> closed = openCommands();
+        shutdown();
+        return closed;
+    }
+
     public synchronized void shutdown() {
         if (shutDown) {
             return;
@@ -671,7 +748,7 @@ public class AppInstance {
         } finally {
             userEnv.gcClean();
         }
-        Dux.hl("application instance of session " + sessionId + " shut down");
+        Dux.hl("appinstance " + getName() + " shut down");
     }
 
     // ---- Zustand ---------------------------------------------------------------------------------
@@ -712,7 +789,6 @@ public class AppInstance {
         }
 
         Map<String, Object> state = new LinkedHashMap<>();
-        addReplacedNotice(dialogs.messages);
         if (!dialogs.messages.isEmpty()) {
             state.put("messages", dialogs.messages);
         }
@@ -807,15 +883,7 @@ public class AppInstance {
             }
         }
         if (addressed == null) {
-            Matcher earlier = HANDLE.matcher(handle.trim().toLowerCase());
-            if (earlier.matches() && !earlier.group(1).equals(mainWindow.getInstanceTag())) {
-                // Das Handle stammt aus einer früheren Instanz: Leerlauf, Neustart oder neues Deployment.
-                replacedNotice = null;
-                throw new Refusal("The handle '" + handle + "' belongs to an earlier session of the application. "
-                        + "That session has ended: it was idle for more than " + factory.getSessionIdleMinutes()
-                        + " minutes, or the server was restarted or redeployed. " + LOST
-                        + " This is a new session. " + openHint());
-            }
+            // Ein Handle einer anderen oder beendeten Instanz kommt hier nicht an: McpAppLoader ordnet zu.
             throw new Refusal("There is no open command '" + handle + "'. " + openHint());
         }
         McpCommandUi blocking = blockingUi();
@@ -1038,6 +1106,10 @@ public class AppInstance {
     }
 
     private void touch() {
+        if (shutDown) {
+            // Die Instanz ist zwischen dem Nachschlagen und diesem Aufruf zu Ende gegangen.
+            throw new Refusal("The appinstance '" + tag + "' has just ended. Call again to work in a new one.");
+        }
         lastUsedMillis = System.currentTimeMillis();
     }
 }

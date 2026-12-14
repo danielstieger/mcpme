@@ -17,7 +17,7 @@ public class DemoMcpAuth implements IMcpAuth {
     private final String user;
 
     /**
-     * @param user Benutzername der Anwendung, unter dem alle Sessions laufen
+     * @param user Benutzername der Anwendung, unter dem alle Anwendungsinstanzen laufen
      */
     public DemoMcpAuth(String user) {
         if (user == null || user.isBlank()) {
@@ -57,6 +57,6 @@ public class DemoMcpAuth implements IMcpAuth {
 
     @Override
     public String toString() {
-        return getName() + " (NO sign-in, every session runs as user '" + user + "'; for development only)";
+        return getName() + " (NO sign-in, every appinstance runs as user '" + user + "'; for development only)";
     }
 }

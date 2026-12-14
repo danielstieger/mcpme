@@ -138,7 +138,57 @@ public class PageView {
             result.put("more", "Not all rows fit; continue with from=" + continueAt + ".");
         }
         result.put("selection", table.selectedPositions());
+        putSelectionBy(result, table);
         return result;
+    }
+
+    /**
+     * Sagt dem Agenten, wenn nicht er die ausgewählten Zeilen bestimmt hat, sondern die Anwendung: beim
+     * Laden die erste Zeile, oder ein Command hat die Auswahl geändert.
+     */
+    private static void putSelectionBy(Map<String, Object> result, McpTableForm<?> table) {
+        if (!table.getSelectedObjects().isEmpty() && !table.isSelectionFromAgent()) {
+            result.put("selectionBy", "application");
+        }
+    }
+
+    /**
+     * Die Tabelle, in der die Anwendung Zeilen ausgewählt hat, auf die ein Start dieses Eintrags wirken
+     * würde, oder null. Der Agent hat diese Zeilen nicht gewählt; er soll sie nennen.
+     */
+    public String tableWithInheritedSelection(Entry entry) {
+        for (TableInfo info : tables) {
+            McpTableForm<?> table = info.table;
+            List<?> selected = table.getSelectedObjects();
+            if (!table.isSelectable() || selected.isEmpty() || table.isSelectionFromAgent()) {
+                continue;
+            }
+            if (entry.wouldRunOn(selected, otherRow(table, selected))) {
+                return info.id;
+            }
+        }
+        return null;
+    }
+
+    /** Eine Zeile der Tabelle, die nicht ausgewählt ist, oder null, wenn es keine gibt. */
+    private static Object otherRow(McpTableForm<?> table, List<?> selected) {
+        for (int position = 0; position < table.getRowCount(); position++) {
+            Object row = table.rowAt(position);
+            boolean isSelected = false;
+            for (Object object : selected) {
+                isSelected |= object == row;
+            }
+            if (!isSelected) {
+                return row;
+            }
+        }
+        return null;
+    }
+
+    /** Die Zeile als kurzer Text, für Meldungen. */
+    public String rowText(String tableId, int position) {
+        String text = String.join(" | ", table(tableId).cellTexts(position, false));
+        return text.length() <= 80 ? text : text.substring(0, 80) + " …";
     }
 
     private static boolean matches(McpTableForm<?> table, int position, String needle, boolean showFolded) {
@@ -497,6 +547,7 @@ public class PageView {
         }
         result.put("rows", rows);
         result.put("selection", selection);
+        putSelectionBy(result, table);
         putIfText(result, "summary", table.getTableSummary());
         putIfText(result, "selectionSummary", table.getSelectionSummary());
         return result;

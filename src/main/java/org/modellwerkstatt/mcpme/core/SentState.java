@@ -63,6 +63,7 @@ final class SentState {
                 // Spalten, Gesamtzahl und die ersten Zeilen ...
                 Map<String, Object> content = new LinkedHashMap<>(table);
                 content.remove("selection");
+                content.remove("selectionBy");
                 content.remove("selectionSummary");
                 content.put("rows", new ArrayList<>(rows.subList(0, first)));
                 // ... und getrennt davon die Auswahl mit den ausgewählten Zeilen jenseits der ersten.
@@ -73,6 +74,9 @@ final class SentState {
                     selection.put("rows", new ArrayList<>(rows.subList(first, rows.size())));
                 }
                 selection.put("selection", table.get("selection"));
+                if (table.containsKey("selectionBy")) {
+                    selection.put("selectionBy", table.get("selectionBy"));
+                }
                 if (table.containsKey("selectionSummary")) {
                     selection.put("selectionSummary", table.get("selectionSummary"));
                 }

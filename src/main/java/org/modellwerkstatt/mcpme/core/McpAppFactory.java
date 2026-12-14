@@ -38,10 +38,12 @@ public class McpAppFactory extends BaseUiFactory implements IToolkit_UiFactory {
     // ---- eigene Einstellungen (docu/mcp-spezifikation.md, "Einstellungen an der AppFactory") ----
 
     private boolean showFolded = true;
-    private int maxRowsPerTable = 20;
-    private int maxOpenCommands = 5;
+    private int maxRowsPerTable = 100;
+    private int maxOpenCommands = 3;
+    private int maxAppInstancesPerUser = 6;
     private String platformName = IOFXCoreReporter.MoWarePlatform.MOWARE_TURKU.name();
-    private int sessionIdleMinutes = 60;
+    private int appInstanceIdleMinutes = 60;
+    private int emptyAppInstanceIdleMinutes = 3;
     private String publicUrl = null;
     private boolean traceCalls = false;
 
@@ -67,7 +69,16 @@ public class McpAppFactory extends BaseUiFactory implements IToolkit_UiFactory {
         this.maxRowsPerTable = maxRowsPerTable;
     }
 
-    /** Obergrenze gleichzeitig offener Commands je Session. */
+    /** So viele Anwendungsinstanzen kann eine Person nebeneinander haben; sie heißen agent1 bis agent<n>. */
+    public int getMaxAppInstancesPerUser() {
+        return maxAppInstancesPerUser;
+    }
+
+    public void setMaxAppInstancesPerUser(int maxAppInstancesPerUser) {
+        this.maxAppInstancesPerUser = maxAppInstancesPerUser;
+    }
+
+    /** Obergrenze gleichzeitig offener Commands je Anwendungsinstanz. */
     public int getMaxOpenCommands() {
         return maxOpenCommands;
     }
@@ -85,13 +96,28 @@ public class McpAppFactory extends BaseUiFactory implements IToolkit_UiFactory {
         this.platformName = IOFXCoreReporter.MoWarePlatform.valueOf(name.trim()).name();
     }
 
-    /** Nach so vielen Minuten ohne Aufruf wird eine Anwendungsinstanz heruntergefahren. */
-    public int getSessionIdleMinutes() {
-        return sessionIdleMinutes;
+    /**
+     * Nach so vielen Minuten ohne Aufruf wird eine Anwendungsinstanz ohne offenen Command heruntergefahren; sie
+     * hat nichts, was dabei verloren ginge. 0 oder weniger: wie eine mit offenen Commands.
+     */
+    public int getEmptyAppInstanceIdleMinutes() {
+        return emptyAppInstanceIdleMinutes;
     }
 
-    public void setSessionIdleMinutes(int sessionIdleMinutes) {
-        this.sessionIdleMinutes = sessionIdleMinutes;
+    public void setEmptyAppInstanceIdleMinutes(int emptyAppInstanceIdleMinutes) {
+        this.emptyAppInstanceIdleMinutes = emptyAppInstanceIdleMinutes;
+    }
+
+    /**
+     * Nach so vielen Minuten ohne Aufruf wird eine Anwendungsinstanz mit offenen Commands heruntergefahren; 0 oder
+     * weniger: nie.
+     */
+    public int getAppInstanceIdleMinutes() {
+        return appInstanceIdleMinutes;
+    }
+
+    public void setAppInstanceIdleMinutes(int appInstanceIdleMinutes) {
+        this.appInstanceIdleMinutes = appInstanceIdleMinutes;
     }
 
     /** Die Adresse des MCP-Endpunkts, wie Clients sie sehen; leer = aus dem Request. */

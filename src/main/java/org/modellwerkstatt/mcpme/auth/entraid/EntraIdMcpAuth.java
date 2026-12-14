@@ -19,6 +19,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Anmeldung über Entra ID. Der Server ist dabei ein OAuth Resource Server: Der Client holt sich bei
@@ -38,7 +40,13 @@ import java.util.Map;
 public class EntraIdMcpAuth implements IMcpAuth {
 
     private static final String METADATA_PATH = "/.well-known/oauth-protected-resource";
+    /** So lange gilt ein abgefragter Benutzername; ändert er sich in Entra ID, wirkt das erst danach. */
+    private static final long USER_VALID_MILLIS = TimeUnit.HOURS.toMillis(8);
+    private static final int MAX_KNOWN_USERS = 1000;
 
+    /** Ein abgefragter Benutzername und wann er abgefragt wurde. */
+    private record KnownUser(String name, long queriedAt) {
+    }
 
     private final String tokenEndpoint;
     private final String issuer;
@@ -51,6 +59,8 @@ public class EntraIdMcpAuth implements IMcpAuth {
     private boolean relay = true;
     private final TokenVerifier verifier;
     private final OAuthRelay oauthRelay;
+    /** Je Person (Tenant und Objekt-ID aus dem Token) der abgefragte Benutzername, damit nicht jeder Request fragt. */
+    private final Map<String, KnownUser> knownUsers = new ConcurrentHashMap<>();
 
     /**
      * @param tenant         Tenant-ID
@@ -179,7 +189,30 @@ public class EntraIdMcpAuth implements IMcpAuth {
             return name.trim();
         }
 
-        // Token im Namen derselben Person für die Abfrage holen (On-Behalf-Of).
+        // Die Abfrage kostet zwei Aufrufe bei Entra ID. Ihr Ergebnis gilt für die Person, nicht für das Token:
+        // Ein neues Token derselben Person fragt nicht neu. Ohne Objekt-ID im Token wird jedes Mal gefragt.
+        String person = claims.get("tid") instanceof String tid && claims.get("oid") instanceof String oid
+                ? tid + "/" + oid : null;
+        long now = System.currentTimeMillis();
+        KnownUser known = person == null ? null : knownUsers.get(person);
+        if (known != null && now - known.queriedAt() < USER_VALID_MILLIS) {
+            return known.name();
+        }
+        String name = queryUser(accessToken);
+        if (person != null) {
+            if (knownUsers.size() >= MAX_KNOWN_USERS) {
+                knownUsers.values().removeIf(user -> now - user.queriedAt() >= USER_VALID_MILLIS);
+            }
+            if (knownUsers.size() >= MAX_KNOWN_USERS) {
+                knownUsers.clear();
+            }
+            knownUsers.put(person, new KnownUser(name, now));
+        }
+        return name;
+    }
+
+    /** Fragt den Benutzernamen mit einem Token im Namen derselben Person ab (On-Behalf-Of). */
+    private String queryUser(String accessToken) throws IOException {
         URI query = URI.create(userInfoEndpoint);
         String form = "grant_type=" + enc("urn:ietf:params:oauth:grant-type:jwt-bearer")
                 + "&client_id=" + enc(clientId)

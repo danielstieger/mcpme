@@ -36,6 +36,8 @@ public class McpTableForm<T> extends McpForm<T> implements IToolkit_TableForm<T>
     private final List<Column> columns = new ArrayList<>();
     private List<T> rows = new ArrayList<>();
     private List<T> selected = new ArrayList<>();
+    /** Die Zeilenobjekte, die der Agent zuletzt selbst ausgewählt hat; null, solange er hier nichts ausgewählt hat. */
+    private List<T> agentSelected;
     private MenuAction menu;
     private IGenSelControlled<T> controller;
     private Class<?> rowClass;
@@ -93,6 +95,37 @@ public class McpTableForm<T> extends McpForm<T> implements IToolkit_TableForm<T>
         return positions;
     }
 
+    /** Die ausgewählten Zeilenobjekte, wie die Runtime sie zuletzt gemeldet hat. */
+    public List<T> getSelectedObjects() {
+        return selected;
+    }
+
+    /**
+     * Ob die aktuelle Auswahl die ist, die der Agent selbst gesetzt hat: dieselben Zeilenobjekte. Die
+     * Anwendung kann die Auswahl jederzeit ändern, etwa beim Laden oder durch einen Command; dann stimmt
+     * sie nicht mehr überein.
+     */
+    public boolean isSelectionFromAgent() {
+        if (agentSelected == null || agentSelected.size() != selected.size()) {
+            return false;
+        }
+        for (T object : selected) {
+            boolean found = false;
+            for (T chosen : agentSelected) {
+                found |= chosen == object;
+            }
+            if (!found) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Ob der Agent in dieser Tabelle auswählen kann. */
+    public boolean isSelectable() {
+        return !editPreview && controller != null;
+    }
+
     /**
      * Meldet der Runtime eine Auswahl des Agenten. Die Runtime verteilt sie an alle Formen der Seite,
      * auch zurück an diese Tabelle, und lädt abhängige Tabellen und Formulare neu.
@@ -103,6 +136,7 @@ public class McpTableForm<T> extends McpForm<T> implements IToolkit_TableForm<T>
         for (int position : positions) {
             objects.add(rows.get(position));
         }
+        agentSelected = new ArrayList<T>(objects);
         if (objects.isEmpty()) {
             controller.pushSelection(new Selection(rowClass));
         } else {
@@ -194,6 +228,7 @@ public class McpTableForm<T> extends McpForm<T> implements IToolkit_TableForm<T>
     public void gcClear() {
         rows = new ArrayList<>();
         selected = new ArrayList<>();
+        agentSelected = null;
         controller = null;
         menu = null;
     }

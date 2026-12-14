@@ -7,7 +7,9 @@ import org.modellwerkstatt.dataux.runtime.genspecification.CmdAction;
 
 import org.modellwerkstatt.objectflow.runtime.IOFXSelection;
 
+import java.util.Arrays;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -96,6 +98,62 @@ public final class Entry {
 
     private static String agentName(String conclusion) {
         return RUNTIME_CANCEL.equals(conclusion) ? "cancel" : conclusion;
+    }
+
+    /**
+     * Ob ein Start jetzt auf diese ausgewählten Zeilen wirken würde. Gerechnet wird wie beim Start und wie
+     * die Runtime es selbst für die Mehrfachauswahl prüft:
+     * die Parameter, die sie aus der Auswahl bildet, enthalten eine der Zeilen; oder sie fallen anders
+     * aus, wenn an Stelle der Auswahl eine andere Zeile steht (etwa weil nur die ID der Zeile eingeht);
+     * oder es gibt keine Parameter, weil mehrere Zeilen ausgewählt sind und je Zeile gestartet wird.
+     *
+     * @param selected  die ausgewählten Zeilenobjekte einer Tabelle
+     * @param otherRow  eine nicht ausgewählte Zeile derselben Tabelle zum Vergleich, oder null
+     */
+    public boolean wouldRunOn(List<?> selected, Object otherRow) {
+        try {
+            ISelectionController controller = action.getLocalSelController();
+            Object[] params = action.calculateParams();
+            if (params == null) {
+                IOFXSelection<?> local = controller == null ? null : controller.getLocalSelection();
+                return local != null && containsAny(local.getObjects(), selected);
+            }
+            if (containsAny(Arrays.asList(params), selected)) {
+                return true;
+            }
+            if (otherRow == null || controller == null) {
+                return false;
+            }
+            Object[] withOtherRow;
+            try {
+                controller.setSelectionObjectToReplace(otherRow);
+                withOtherRow = action.calculateParams();
+            } finally {
+                controller.clearSelectionObjectToReplace();
+            }
+            return !Arrays.deepEquals(params, withOtherRow);
+        } catch (RuntimeException e) {
+            // ohne Auskunft gilt: wirkt nicht auf die Auswahl
+            return false;
+        }
+    }
+
+    /** Ob eines der Objekte, auch innerhalb einer Liste, eine der Zeilen ist (dasselbe Objekt). */
+    private static boolean containsAny(List<?> objects, List<?> rows) {
+        for (Object object : objects) {
+            if (object instanceof List<?> list) {
+                if (containsAny(list, rows)) {
+                    return true;
+                }
+                continue;
+            }
+            for (Object row : rows) {
+                if (object == row) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /** Wie viele Zeilen dort ausgewählt sind, wo der Eintrag seine Parameter hernimmt. */

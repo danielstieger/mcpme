@@ -1,7 +1,7 @@
 package org.modellwerkstatt.mcpme.tools;
 
+import io.modelcontextprotocol.common.McpTransportContext;
 import io.modelcontextprotocol.json.McpJsonDefaults;
-import io.modelcontextprotocol.server.McpSyncServerExchange;
 import io.modelcontextprotocol.spec.McpSchema;
 import io.modelcontextprotocol.spec.McpSchema.CallToolRequest;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
@@ -21,10 +21,19 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Führt die Werkzeugaufrufe aus: ordnet den Aufruf der Anwendungsinstanz seiner MCP-Session zu und
- * bildet aus deren Antwort das Ergebnis für den Agenten.
+ * Führt die Werkzeugaufrufe aus: ordnet den Aufruf einer Anwendungsinstanz der angemeldeten Person zu und
+ * bildet aus deren Antwort das Ergebnis für den Agenten. Für wen der Aufruf gilt, steht im Transport-Kontext.
  */
 public class ToolHandlers {
+
+    /**
+     * Unter diesen Namen reicht das Servlet den angemeldeten Benutzer und die Adresse der Webanwendung an jeden
+     * Aufruf: als Attribute des Requests und von dort im Transport-Kontext des SDK.
+     */
+    public static final String USER = "mcpme.user";
+    public static final String BASE_URL = "mcpme.baseUrl";
+    /** Ebenso: wie sich der Client im Request nennt (User-Agent). Der Server hält keine MCP-Session, aus der er es wüsste. */
+    public static final String CLIENT = "mcpme.client";
 
     private final McpAppLoader application;
 
@@ -36,16 +45,35 @@ public class ToolHandlers {
     /** Längste Antwort, die TraceCalls vollständig ins Protokoll schreibt; ein Zustand hat leicht 25 KB. */
     private static final int TRACE_MAX_CHARS = 2000;
 
-    public CallToolResult call(McpSyncServerExchange exchange, CallToolRequest request) {
-        if (application == null || !application.getFactory().isTraceCalls()) {
-            return dispatch(exchange, request);
-        }
+    /** @param signedIn was das Servlet an den Request gehängt hat: {@link #USER}, {@link #BASE_URL}, {@link #CLIENT} */
+    public CallToolResult call(McpTransportContext signedIn, CallToolRequest request) {
         long start = System.currentTimeMillis();
-        CallToolResult result = dispatch(exchange, request);
-        Dux.hl(exchange.sessionId() + " > " + request.name() + " " + traceJson(request.arguments())
-                + "\n" + exchange.sessionId() + " < " + (System.currentTimeMillis() - start) + " ms "
-                + (Boolean.TRUE.equals(result.isError()) ? "ERROR " : "") + traceText(result));
+        CallToolResult result = dispatch(signedIn, request);
+        if (application == null) {
+            return result;
+        }
+        long millis = System.currentTimeMillis() - start;
+        // Jeder Aufruf als Ereignis am MBean ApplicationTelemetrics: wer, welches Werkzeug, worauf. Keine Feldwerte.
+        application.logCall(signedIn.get(CLIENT) + " (" + millis + "ms)",
+                signedIn.get(USER) + ": " + request.name() + target(request.arguments()));
+        if (application.getFactory().isTraceCalls()) {
+            Dux.hl(signedIn.get(USER) + " > " + request.name() + " " + traceJson(request.arguments())
+                    + "\n" + signedIn.get(USER) + " < " + millis + " ms "
+                    + (Boolean.TRUE.equals(result.isError()) ? "ERROR " : "") + traceText(result));
+        }
         return result;
+    }
+
+    /** Die Argumente, die sagen, worauf ein Aufruf zielt, mit Leerzeichen davor; Feldwerte gehören nicht dazu. */
+    private static String target(Map<String, Object> arguments) {
+        StringBuilder target = new StringBuilder();
+        for (String name : List.of("appinstance", "handle", "entry", "label", "command", "action", "table", "field")) {
+            Object value = arguments == null ? null : arguments.get(name);
+            if (value != null) {
+                target.append(' ').append(value);
+            }
+        }
+        return target.toString();
     }
 
     private static String traceJson(Map<String, Object> arguments) {
@@ -76,16 +104,22 @@ public class ToolHandlers {
         return text.substring(0, TRACE_MAX_CHARS) + " ... (" + text.length() + " chars)";
     }
 
-    private CallToolResult dispatch(McpSyncServerExchange exchange, CallToolRequest request) {
+    private CallToolResult dispatch(McpTransportContext signedIn, CallToolRequest request) {
         String tool = request.name();
         try {
             if (application == null) {
                 return error("This server has no application configured.");
             }
-            AppInstance instance = application.instanceFor(exchange.sessionId(), harnessOf(exchange));
-
             Map<String, Object> args = request.arguments() == null ? Map.of() : request.arguments();
             String handle = (String) args.get("handle");
+            if (ToolCatalog.END_APPINSTANCE.equals(tool)) {
+                // Beenden startet keine Instanz, deshalb vor instanceFor.
+                return result(application.endInstance((String) signedIn.get(USER), (String) args.get("appinstance"),
+                        Boolean.TRUE.equals(args.get("discard_changes"))));
+            }
+            // In welcher Anwendungsinstanz der Person der Aufruf arbeitet, sagen sein Handle oder 'appinstance'.
+            AppInstance instance = application.instanceFor((String) signedIn.get(USER), (String) signedIn.get(BASE_URL),
+                    (String) signedIn.get(CLIENT), (String) args.get("appinstance"), handle);
             switch (tool) {
                 case ToolCatalog.GET_OVERVIEW:
                     return result(instance.overview());
@@ -122,20 +156,10 @@ public class ToolHandlers {
             // Unerwartet: vollständig ins Protokoll, knapp an den Agenten.
             StringWriter trace = new StringWriter();
             e.printStackTrace(new PrintWriter(trace));
-            Dux.hl("tool '" + tool + "' failed in session " + exchange.sessionId() + "\n" + trace);
+            Dux.hl("tool '" + tool + "' failed for user " + signedIn.get(USER) + "\n" + trace);
             return error("Tool '" + tool + "' failed: " + e.getClass().getSimpleName()
                     + (e.getMessage() == null ? "" : " - " + e.getMessage()));
         }
-    }
-
-    private static String harnessOf(McpSyncServerExchange exchange) {
-        McpSchema.Implementation client = exchange.getClientInfo();
-        if (client == null) {
-            return "";
-        }
-        String name = client.name() == null ? "" : client.name();
-        String version = client.version() == null ? "" : client.version();
-        return (name + " " + version).trim();
     }
 
     private static AppInstance.Outcome describeCommand(AppInstance instance, Map<String, Object> args) {

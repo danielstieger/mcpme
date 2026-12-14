@@ -15,7 +15,6 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
@@ -42,8 +41,6 @@ public final class TokenVerifier {
     private final UserLookup userLookup;
     private final String issuer;
     private final List<String> audiences;
-    /** Geprüfte Token und ihr Benutzername, damit Schlüsselprüfung und Abfrage nicht bei jedem Aufruf laufen. */
-    private final Map<String, String> knownTokens = new ConcurrentHashMap<>();
     private DefaultJWTProcessor<SecurityContext> processor;
     private Map<String, Object> issuerMetadata;
 
@@ -58,7 +55,7 @@ public final class TokenVerifier {
         this.userLookup = userLookup;
     }
 
-    /** Prüft das Token und liefert den Benutzernamen daraus. */
+    /** Prüft das Token bei jedem Aufruf und liefert den Benutzernamen dazu. */
     public String userOf(String token) throws Rejected {
         JWTClaimsSet claims;
         try {
@@ -79,22 +76,11 @@ public final class TokenVerifier {
         if (claims.getExpirationTime() == null || claims.getExpirationTime().before(new Date())) {
             throw new Rejected("token expired");
         }
-        // Ein Token gilt höchstens bis zu seinem Ablauf; bis dahin bleibt der Benutzername derselbe.
-        String known = knownTokens.get(token);
-        if (known != null) {
-            return known;
-        }
-        String user;
         try {
-            user = userLookup.retrieveUser(token, claims.getClaims());
+            return userLookup.retrieveUser(token, claims.getClaims());
         } catch (Exception e) {
             throw new Rejected("user name could not be determined: " + e.getMessage());
         }
-        if (knownTokens.size() > 500) {
-            knownTokens.clear();
-        }
-        knownTokens.put(token, user);
-        return user;
     }
 
     /** Die Angaben des Ausstellers über sich selbst (OpenID-Konfiguration), einmal geholt. */

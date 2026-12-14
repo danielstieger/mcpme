@@ -15,7 +15,7 @@ Technisch ist der Server eine weitere Implementierung der Toolkit-Schnittstelle 
 
 1. **MCP ist first-class.** Alles, was der Agent sieht – Werkzeuge, Ergebnisse, Fehlermeldungen, Begriffe –, folgt Stil und Wortwahl von MCP. Begriffe der Oberflächen-Toolkits (Tab, Tile, Prompt-Fenster, Fold, Hotkey) kommen nach außen nicht vor. Die Frage bei jedem Entwurfsschritt lautet „Wie löst MCP das?“, nicht „Wie macht es eine bestehende Oberfläche?“.
 2. **Möglichst viel Information.** Der Agent erhält alles, was ein Benutzer an der Oberfläche erreichen kann, ohne es eigens anfordern zu müssen.
-3. **Immer im Auftrag einer Person.** Der Agent arbeitet nie selbständig. Jede MCP-Session gehört zu einer Person, die sich selbst angemeldet hat; alles, was der Agent tut, ist dieser Person zugeordnet und als Arbeit eines Agenten erkennbar.
+3. **Immer im Auftrag einer Person.** Der Agent arbeitet nie selbständig. Jeder Aufruf gehört zu einer Person, die sich selbst angemeldet hat; alles, was der Agent tut, ist dieser Person zugeordnet und als Arbeit eines Agenten erkennbar.
 4. **Nichts an der Runtime vorbei.** Rechte, Bedienbarkeit, Validierung und Sperren entscheidet die Runtime. Der Server bietet keinen Zugriff auf Daten oder Aktionen, den die modellierte Oberfläche nicht bietet.
 
 ## Begriffe für den Agenten
@@ -25,15 +25,15 @@ Technisch ist der Server eine weitere Implementierung der Toolkit-Schnittstelle 
 | Command | Ein fachlicher Vorgang der Anwendung | `Command` |
 | Verfügbare Commands | Was sich jetzt starten lässt | Menüs und Tiles des `AppUI Module`s; Menüs der aktuellen Seite |
 | Offene Commands | Was gerade läuft | Laufende Command-Container |
-| Handle | Kennung eines offenen Commands (`c1-k7f`, `c2-k7f`, …): Zähler und Kennung der Anwendungsinstanz; jedes Werkzeug, das in einem Command arbeitet, nennt sie | Tab beziehungsweise Prompt |
+| Handle | Kennung eines offenen Commands (`agent1-k7f-c1`, `agent1-k7f-c2`, …): Name der Anwendungsinstanz, ein zufälliges Stück und ein Zähler, das Gröbere vorn; jedes Werkzeug, das in einem Command arbeitet, nennt sie | Tab beziehungsweise Prompt |
 | Conclusion Action | Ein Schritt, der die aktuelle Seite abschließt oder weiterführt | Page Conclusion (in den Oberflächen die Buttons am unteren Rand) |
 
-Bewusst nicht verwendet: „Context“ (in MCP mehrfach belegt), „Session“ (die MCP-Session), „Task“ (lang laufende Requests in MCP). Die `Action` aus DataUX – ein Menüeintrag, der einen Command startet – heißt nach außen „Command“.
+Bewusst nicht verwendet: „Context“ (in MCP mehrfach belegt), „Session“ (die MCP-Session; die Anwendungsinstanz heißt nach außen „appinstance“), „Task“ (lang laufende Requests in MCP). Die `Action` aus DataUX – ein Menüeintrag, der einen Command startet – heißt nach außen „Command“.
 
 ## Betrieb
 
-- Je Anwendung ein WAR in Tomcat 11; MCP über Streamable HTTP. Die Browser-Anwendung bleibt auf Tomcat 9; beide laufen auf demselben Rechner in getrennten Tomcats.
-- Je MCP-Session eine eigene Anwendungsinstanz (`ApplicationMDI`). Das Ende der Session fährt sie herunter und schließt alle offenen Commands.
+- Je Anwendung ein WAR in Tomcat 11; MCP über Streamable HTTP, zustandslos: Der Server vergibt keine MCP-Session und hält zwischen zwei Requests nichts für das Protokoll (`HttpServletStatelessServerTransport`). GET und DELETE beantwortet er mit 405. Die Browser-Anwendung bleibt auf Tomcat 9; beide laufen auf demselben Rechner in getrennten Tomcats.
+- Je Person eine Anwendungsinstanz (`ApplicationMDI`), auf Wunsch des Agenten weitere (siehe „Mehrere offene Commands“). Für den Agenten heißt sie „appinstance“. Sie hängt an keiner Verbindung und übersteht, dass der Client sich neu verbindet. Der Agent beendet sie mit `end_appinstance`; sonst endet sie nach Leerlauf (siehe „Mehrere offene Commands“) und schließt dann alle offenen Commands.
 - Der Server läuft neben der Browser-Anwendung; beide teilen sich Datenbank und Konfiguration der Anwendung, aber keine Anwendungsinstanz.
 - Der Server tritt gegenüber der Runtime als dieselbe Plattform auf wie turkuforms; der Wert ist einstellbar. Welche Variante eines `Page Pane`s eine Page wählt (`isPlatform(...)`), ergibt sich aus der Plattform der Konfiguration; mit der Vorgabe ist es die Desktop-Variante.
 
@@ -49,7 +49,7 @@ Folge: `RT.core.Shutdown` ist an `javax.servlet` gebunden und in Tomcat 11 nicht
 - Aus der Anmeldung ergibt sich der Benutzername; der Server meldet ihn mit leerem Passwort über `LoginController` an. Die Rechte bestimmt `isAuthenticated` des `AppUI Module`s.
 - Der Agent hat dieselben Rechte wie die Person. Eine Anwendung, die ihn einschränken will, erkennt ihn in `isAuthenticated` an `deviceName`; der Server schränkt nichts ein.
 - Der Server verlangt keine eigene Zustimmung der Person zum Speichern. Verändernde Werkzeuge sind nach MCP als solche gekennzeichnet, sodass ein Harness die Person fragen kann.
-- Endet die Anmeldung der Person (Token abgelaufen und nicht erneuert, Abmeldung), endet die MCP-Session.
+- Endet die Anmeldung der Person (Token abgelaufen und nicht erneuert, Abmeldung), kommt kein Aufruf mehr an; die Anwendungsinstanz endet nach dem Leerlauf.
 - Für Entwicklung und Tests gibt es einen fest konfigurierten Benutzer; der Schalter ist im Betrieb aus.
 
 ### Kennzeichnung als Agenten-Sitzung
@@ -59,7 +59,7 @@ Die Anwendungsinstanz läuft unter dem Benutzernamen der Person. Der Server kenn
 | Feld | Inhalt | Quelle |
 | --- | --- | --- |
 | `deviceName` | fest `MCP` | – |
-| `deviceSwName` | Harness: Name und Version des MCP-Clients | `clientInfo` aus `initialize` |
+| `deviceSwName` | Harness: wie sich der MCP-Client nennt | `User-Agent` des Requests, der die Anwendungsinstanz startet |
 | `deviceId` | Zeitstempel des Session-Beginns; davor das verwendete LLM, wenn der Client es mitteilt | Server |
 
 Harness und LLM sind Zusatzangaben nach dem Grundsatz „was einfach geht“. MCP teilt dem Server den Harness mit, das Modell nicht. Fehlt eine Angabe, bleibt sie leer; die Anmeldung scheitert daran nicht.
@@ -74,8 +74,8 @@ Stand der Recherche vom 2026-11-17, nicht erprobt.
 2. Der Client ruft den Server ohne Token auf und erhält `401` mit einem Verweis auf die Metadaten des Servers (RFC 9728).
 3. Die Metadaten nennen Entra ID als Autorisierungsserver. Der Client öffnet den Browser; die Person meldet sich an (Authorization Code mit PKCE).
 4. Der Client sendet jeden Request mit dem Token. Ein Filter vor dem MCP-Endpunkt prüft Signatur, Aussteller, Empfänger (unser Server) und Ablauf und liest den Benutzernamen.
-5. Beim Anlegen der MCP-Session meldet der Server diesen Benutzernamen über `LoginController` an und erzeugt die Anwendungsinstanz. Lehnt `isAuthenticated` ab, entsteht keine Session.
-6. Jeder weitere Request muss ein gültiges Token derselben Person tragen. Läuft das Token ab, erneuert der Client es; die Session bleibt bestehen.
+5. Beim ersten Werkzeugaufruf der Person meldet der Server diesen Benutzernamen über `LoginController` an und erzeugt die Anwendungsinstanz. Lehnt `isAuthenticated` ab, entsteht keine Instanz.
+6. Jeder Request muss ein gültiges Token tragen; die Person daraus bestimmt, in wessen Anwendungsinstanz er arbeitet. Läuft das Token ab, erneuert der Client es; die Instanz bleibt bestehen.
 
 ## Commands
 
@@ -83,17 +83,24 @@ Stand der Recherche vom 2026-11-17, nicht erprobt.
 
 - Mehrere Commands können gleichzeitig offen sein. Einen „aktiven“ Command gibt es für den Agenten nicht: Jedes Werkzeug, das in einem Command arbeitet, nennt dessen Handle (`handle`).
   Den Tab-Wechsel in der Runtime macht der Server vor dem Aufruf selbst.
-- Aufrufe für verschiedene offene Commands können deshalb zusammen abgeschickt werden; der Server führt die Aufrufe einer Session nacheinander aus.
+- Aufrufe für verschiedene offene Commands können deshalb zusammen abgeschickt werden; der Server führt die Aufrufe einer Anwendungsinstanz nacheinander aus.
 - Ein unbekanntes Handle wird abgewiesen; die Meldung nennt die offenen Commands.
-- Ein Handle trägt die Kennung seiner Anwendungsinstanz (drei zufällige Zeichen). Kommt ein Handle mit einer anderen Kennung, stammt es aus einer früheren Instanz (Leerlauf, Neustart, neues Deployment). Die Ablehnung sagt das und dass die damals offenen Commands geschlossen und ungespeicherte Änderungen verloren sind.
-- Beendet der Server eine Instanz wegen Leerlaufs und arbeitet der Client in derselben MCP-Session weiter, entsteht eine neue Instanz. Ihr erstes Ergebnis trägt dazu einen Hinweis unter `messages`.
+- Die Anwendungsinstanzen einer Person heißen `agent1` bis `agent<MaxAppInstancesPerUser>`. Ein Handle beginnt mit dem Namen seiner Instanz und einem zufälligen Stück, etwa `agent1-k7f-c3`. Über Person und Name findet der Server die Instanz; eine MCP-Session gibt es nicht.
+  - Das zufällige Stück entsteht beim Start der Instanz. Passt es nicht, stammt das Handle aus einer früheren Instanz gleichen Namens (Leerlauf, Neustart, neues Deployment). Die Ablehnung sagt das und dass die damals offenen Commands geschlossen und ungespeicherte Änderungen verloren sind.
+  - Ein Aufruf ohne Handle (`get_overview`, `describe_command`, `start_command` von der Startseite oder direkt) nennt seine Instanz mit `appinstance`; sie startet, wenn es sie noch nicht gibt. Ohne die Angabe gilt die einzige Instanz der Person, und hat sie keine, startet `agent1`. Hat sie mehrere, lehnt der Server ab und zählt sie auf.
+  - Gedacht ist das für Agenten, die nebeneinander arbeiten, etwa Subagents: Jeder bekommt einen eigenen Namen und damit eigene offene Commands, eine eigene Obergrenze und keine Sperre durch die anderen. `get_overview` nennt den Namen unter `application.appinstance` und die Grenzen unter `application.limits`.
+  - Die Instanz gehört der Person, nicht der Verbindung: Nach einem Reconnect sind die offenen Commands noch da, und zwei Clients derselben Person arbeiten in derselben Instanz, solange keiner eine andere nennt.
+  - Eine Instanz endet auf drei Wegen. Dass ein Client geht, erfährt der Server nicht.
+    - Der Agent beendet sie mit `end_appinstance`, wenn seine Arbeit darin fertig ist; ein Subagent, bevor er zurückmeldet. Bei ungespeicherten Änderungen nur mit `discard_changes`.
+    - Nach Leerlauf: ohne offenen Command nach `EmptyAppInstanceIdleMinutes` (zum Testen 3, gedacht sind 10), mit offenen Commands nach `AppInstanceIdleMinutes` (60). Eine leere Instanz hat nichts, was verloren ginge; der nächste Aufruf startet sie neu.
+    - Mit dem Prozess (Neustart, neues Deployment).
 - Jedes Ergebnis nennt die offenen Commands (Handle, Titel, ungespeicherte Änderungen) und beschreibt höchstens einen Command im Detail, mit seinem Handle unter `command`:
   - einen Command, den der Aufruf geöffnet hat;
   - sonst den angesprochenen, solange er offen ist;
   - nach dem Ende eines Teilschritts den Command, aus dem er gestartet wurde, denn der hat sich geändert;
   - nach dem Ende eines eigenständigen Commands keinen. Das Ergebnis enthält dann nur Meldungen, `openCommands` und einen Hinweis (`note`).
 - Ein Command, der einen anderen blockiert, erscheint dem Agenten als „muss zuerst abgeschlossen werden“: Er trägt im Zustand und in `openCommands` `mustCompleteFirst: true`. Das gilt für einen Teilschritt innerhalb eines Commands (`GRAPH_EDIT_CMD`) und für einen exklusiven Command (`GRAPH_OWNER_CMD(modal)`). Solange es gilt, nimmt der Server nur Aufrufe mit dessen Handle an; alle anderen und `start_command` von der Startseite oder direkt lehnt er mit einer Meldung ab, die das Handle nennt. Einen Teilschritt schließt `cancel_command` ohne `discard_changes`; die Runtime fragt dort nicht nach, die Eingaben sind verloren.
-- Höchstens fünf Commands sind gleichzeitig offen (einstellbar). Ist die Grenze erreicht, lehnt `start_command` mit einer Meldung ab, die die offenen Commands nennt. Offene Commands halten Schreib-Sessions und Sperren.
+- Höchstens drei Commands sind je Anwendungsinstanz gleichzeitig offen (einstellbar). Ist die Grenze erreicht, lehnt `start_command` mit einer Meldung ab, die die offenen Commands nennt. Offene Commands halten Schreib-Sessions und Sperren.
 
 Begründung: Nachschlagen während der Erfassung ist der Normalfall; Abbrechen würde Eingaben verwerfen.
 
@@ -124,6 +131,11 @@ Grundlage aus dem Modell: Ein Menüeintrag ist ein Command-Aufruf – der FQ-Nam
    - `runs`: Zahl der Läufe, die ein Start jetzt auslösen würde (ab zwei ausgewählten Zeilen).
    - `afterCancelledRun`: `continue`, wenn nach einem abgebrochenen Lauf die übrigen Zeilen noch laufen, sonst `stop`.
    - `withoutPage`: Die Läufe zeigen keine Seite.
+9. **Keine geerbte Auswahl** (seit 2026-12-11). Würde ein Eintrag auf Zeilen wirken, die die Anwendung ausgewählt hat und nicht der Agent, startet der Server nicht. Die Ablehnung nennt Tabelle und Zeilen; mit `table` und `rows` im Aufruf ist die Auswahl die des Agenten.
+   - Ob ein Eintrag auf die Auswahl einer Tabelle wirkt, rechnet der Server wie die Runtime: Die Parameter (`CmdAction.calculateParams()`) enthalten eine der ausgewählten Zeilen, oder sie fallen anders aus, wenn an Stelle der Auswahl eine andere Zeile der Tabelle steht (`setSelectionObjectToReplace`, wie die Runtime es für die Mehrfachauswahl prüft). Das zweite erfasst Einträge, die nur die ID der Zeile übernehmen.
+   - Einträge, die die Auswahl nicht verwenden, starten wie bisher, auch aus dem Menü einer Tabelle mit fremder Auswahl (in `fuhrpark` „Kilometerstand erfassen“).
+   - Hat die Tabelle nur eine Zeile, gibt es keine Vergleichszeile; übernimmt der Eintrag dann nur die ID, startet er.
+10. **Ein Command läuft mit denselben Parametern nur einmal** (seit 2026-12-14). Die Runtime startet ihn kein zweites Mal, sondern holt den laufenden nach vorn (`isSameInstanceRunningThenFocus`). Der Server erkennt das am `focusTab` der Runtime und meldet es: Die Antwort sagt, dass nicht gestartet wurde, nennt das Handle des laufenden Commands und liefert dessen Zustand vollständig. Vorher stand dort „ran without opening a page“.
 
 ### Beschreibung
 
@@ -148,9 +160,10 @@ Grundlage aus dem Modell: Ein Menüeintrag ist ein Command-Aufruf – der FQ-Nam
 
 ### Tabellen
 
-- Ein Ergebnis enthält je Tabelle höchstens 20 Zeilen (einstellbar) und nennt die Gesamtzahl. Grund ist der Kontext des LLM, nicht die Datenmenge: Der Zustand steht in jedem Ergebnis. Die ursprüngliche Vorgabe von 100 war im Test mit einem Harness zu hoch; eine Tabelle mit 99 Zeilen kostete in jedem Ergebnis mehrere tausend Token.
+- Ein Ergebnis enthält je Tabelle höchstens 100 Zeilen (einstellbar) und nennt die Gesamtzahl. Grund für die Grenze ist der Kontext des LLM, nicht die Datenmenge. Bis zum 2026-12-11 waren es 20: Der Zustand stand damals in jedem Ergebnis, und eine Tabelle mit 99 Zeilen kostete jedes Mal mehrere tausend Token. Seit unveränderte Blöcke wegfallen, kommt eine Tabelle nur noch, wenn sie sich ändert, und mit 100 Zeilen braucht der Agent weniger Aufrufe von `get_rows`. Der Preis: Ändert sich eine Zeile, kommen alle bis zu 100 neu.
 - Jede Zeile trägt ihre Position in der geladenen Liste. Die Position gilt, bis die Tabelle neu lädt; über sie wählt der Agent aus.
 - Ausgewählte Zeilen stehen immer im Ergebnis, auch jenseits der Obergrenze.
+- **Wer ausgewählt hat** (seit 2026-12-11): Die Anwendung kann die Auswahl jederzeit setzen, beim Laden die erste Zeile, und jeder Command kann sie ändern. Stammt die aktuelle Auswahl einer Tabelle nicht vom Agenten, trägt die Tabelle `selectionBy: "application"`. Der Server merkt sich dazu die Zeilenobjekte, die der Agent zuletzt selbst ausgewählt hat (`select_rows` oder `rows` an `start_command`), und vergleicht sie mit der Auswahl der Runtime.
 - Format: Spaltennamen einmal, jede Zeile als Liste – zuerst die Position, dann die Zellentexte in der Reihenfolge der Spalten. Die Erklärung steht in der Beschreibung der Werkzeuge, nicht in jedem Ergebnis.
 - `get_rows` liefert einen Bereich (`from`, `to`) oder die Treffer einer Textsuche über die Spaltentexte, jeweils mit Position und mit derselben Obergrenze je Aufruf. Die Suche filtert nur, was der Agent sieht; Daten und Auswahl in der Runtime bleiben unberührt.
 - Sortieren bietet der Server nicht an.
@@ -204,9 +217,9 @@ Der Satz ist klein, fest und für jede Anwendung gleich. Namen und Beschreibunge
 
 | Werkzeug | Eingaben | Wirkung | Verändert |
 | --- | --- | --- | --- |
-| `get_overview` | – | Startseite: verfügbare Commands mit ihren aktuellen Beschriftungen, dazu die offenen Commands | nein |
-| `describe_command` | `entry` (Kennung des Eintrags; mit `handle`, wenn die Seite eines offenen Commands ihn anbietet) oder `command` (FQ-Name) | FQ-Name und Beschreibungstext des Commands | nein |
-| `start_command` | eine von `entry` (Kennung des Eintrags), `label` (Beschriftung) oder `command` (FQ-Name); `handle`, wenn die Seite eines offenen Commands den Eintrag anbietet, ohne `handle` gilt die Startseite; optional `params` (Liste) für den direkten Start über `command`; optional `table` und `rows` (erst auswählen, dann starten; nur mit `handle`) | Startet aus dem Kontext oder direkt mit Werten; ein Command mit Seite bekommt ein Handle | ja |
+| `get_overview` | optional `appinstance` (Name der Anwendungsinstanz, `agent1` bis `agent6`; sie startet, wenn es sie noch nicht gibt) | Startseite: verfügbare Commands mit ihren aktuellen Beschriftungen, dazu die offenen Commands | nein |
+| `describe_command` | `entry` (Kennung des Eintrags; mit `handle`, wenn die Seite eines offenen Commands ihn anbietet) oder `command` (FQ-Name); ohne `handle` optional `appinstance` | FQ-Name und Beschreibungstext des Commands | nein |
+| `start_command` | eine von `entry` (Kennung des Eintrags), `label` (Beschriftung) oder `command` (FQ-Name); `handle`, wenn die Seite eines offenen Commands den Eintrag anbietet, ohne `handle` gilt die Startseite; optional `params` (Liste) für den direkten Start über `command`; optional `table` und `rows` (erst auswählen, dann starten; nur mit `handle`); ohne `handle` optional `appinstance` | Startet aus dem Kontext oder direkt mit Werten; ein Command mit Seite bekommt ein Handle | ja |
 | `get_state` | `handle` | Zustand eines offenen Commands | nein |
 | `get_rows` | `handle`, `table`; optional `from` und `to` (Positionen); optional `search` (Text) | Zeilen einer Tabelle: ein Bereich, die Treffer einer Textsuche, oder beides | nein |
 | `get_image` | `handle`, `field` (Kennung eines Bildfelds) | Das Bild des Felds als Bildinhalt, verkleinert, wenn es groß ist | nein |
@@ -214,6 +227,7 @@ Der Satz ist klein, fest und für jede Anwendung gleich. Namen und Beschreibunge
 | `select_rows` | `handle`, `table`, `rows` (Liste von Positionen) | Setzt die Auswahl in einer Tabelle; abhängige Tabellen und Formulare laden neu | ja |
 | `conclude` | `handle`, `action` (Kennung); optional `fields` (erst eintragen, dann auslösen) | Löst eine Conclusion Action der aktuellen Seite aus | ja |
 | `cancel_command` | `handle`; optional `discard_changes` | Bricht einen offenen Command ab. Bei ungespeicherten Änderungen nur mit `discard_changes`; sonst ein Fehler, der das sagt. | ja, verwerfend |
+| `end_appinstance` | optional `appinstance` (Name der Anwendungsinstanz; ohne Angabe die einzige der Person); optional `discard_changes` | Beendet eine Anwendungsinstanz: schließt ihre offenen Commands und fährt sie herunter. Bei ungespeicherten Änderungen nur mit `discard_changes`. Startet keine Instanz | ja |
 
 Grundsätze:
 
@@ -265,8 +279,11 @@ Die AppFactory des Servers ist eine Spring-Bean der Anwendungskonfiguration, wie
 | --- | --- | --- |
 | `ShowFolded` | `true` | Gefaltete Spalten und Felder liefern |
 | Plattform | wie turkuforms | Als welche Plattform der Server gegenüber der Runtime auftritt |
-| Zeilen je Tabelle (`MaxRowsPerTable`) | `20` | Obergrenze der Zeilen je Tabelle in einem Ergebnis und je `get_rows` |
-| Offene Commands | `5` | Obergrenze gleichzeitig offener Commands je Session |
+| Zeilen je Tabelle (`MaxRowsPerTable`) | `100` | Obergrenze der Zeilen je Tabelle in einem Ergebnis und je `get_rows` |
+| Offene Commands (`MaxOpenCommands`) | `3` | Obergrenze gleichzeitig offener Commands je Anwendungsinstanz |
+| `MaxAppInstancesPerUser` | `6` | Zahl der Anwendungsinstanzen, die eine Person nebeneinander haben kann (`agent1` bis `agent6`) |
+| `AppInstanceIdleMinutes` | `60` | Minuten ohne Werkzeugaufruf, nach denen eine Anwendungsinstanz mit offenen Commands endet; 0 oder weniger: nie |
+| `EmptyAppInstanceIdleMinutes` | `3` | dasselbe für eine Anwendungsinstanz ohne offenen Command; 0 oder weniger: wie mit offenen Commands |
 | Fester Benutzer | aus | Anmeldung ohne OAuth, nur für Entwicklung und Tests |
 | `TraceCalls` | `false` | Jeden Werkzeugaufruf mit Argumenten und gekürzter Antwort ins `mcpme.log` schreiben |
 
@@ -331,15 +348,21 @@ Jede Stufe endet mit etwas, das sich von einem MCP-Client aus an der Testanwendu
 - **Upload** umgesetzt (2026-11-27), siehe „Dokumente, Bilder und Links“. Durchgespielt an `fuhrpark` mit `curl` (2026-11-27): „Fahrzeugdaten bearbeiten“, Datei an die Adresse des Felds „Bild“ geschickt, mit OK und „Speichern & Schließen“ gespeichert; das Fahrzeug zeigt danach den Dateinamen, die Datei ist über `UploadLocationRetrieve` abrufbar. Fehlerfälle (kein Dateiname, zu groß, Adresse zweimal benutzt) antworten wie beschrieben. Mit einem Harness noch nicht erprobt.
 - **`get_image`** umgesetzt (2026-11-27) als elftes Werkzeug. Durchgespielt an `fuhrpark` mit `curl` (2026-11-27): „Bild ansehen“ zeigt das Bildfeld mit `url` und Hinweis, `get_image` liefert das zuvor hochgeladene Bild unverändert als `image/jpeg`. Das Verkleinern ist nur für sich geprüft; mit einem Harness noch nicht erprobt.
 - **Zusammengesetzter Start** (2026-11-18): Ein Eintrag kann einen Command innerhalb eines anderen ausführen (im Modell: compound command; die Runtime öffnet den äußeren, führt den inneren aus und schließt den äußeren mit einer automatischen Conclusion). Der Eintrag nennt dann unter `command` den inneren Command, den seine Beschriftung meint, und unter `within` den äußeren; `start_command` findet ihn über den inneren FQ-Namen. Beispiel `simpleone`: „Print Order“ in der Suche ist `Print_Order` within `Order_MainDoc`. Die Runtime bietet dafür keine Abfrage; der Server ruft per Reflection `CmdAction.configCompoundOuterCmdStartOrJustBasisCmdStart(null)` auf. Wunsch an die Runtime: eine öffentliche Abfrage. Liefert ein Aufruf ein Dokument oder einen Link, entfällt die Meldung „ran without opening a page“. Mit Claude Code geprüft: suchen, Bestellung öffnen, Position ändern, drucken, speichern; Drucken aus der Suche über den inneren FQ-Namen.
-- **Unveränderte Blöcke, Handle mit Instanzkennung, Einträge ohne FQ-Namen** (2026-12-11): siehe „Unveränderte Blöcke“, „Mehrere offene Commands“ und „Starten“. Durchgespielt an `fuhrpark` mit einem Skript: Suche, Auswahl ändern, „Fahrzeug bearbeiten“, „Kilometerstand erfassen“ mit OK, `get_state`, `describe_command` über einen Eintrag, ein Handle mit fremder Instanzkennung, Abbruch ohne Speichern. Nicht erprobt: der Hinweis nach dem Ende wegen Leerlaufs (braucht 60 Minuten oder eine andere Einstellung).
+- **Unveränderte Blöcke, Handle mit Instanzkennung, Einträge ohne FQ-Namen** (2026-12-11): siehe „Unveränderte Blöcke“, „Mehrere offene Commands“ und „Starten“. Durchgespielt an `fuhrpark` mit einem Skript: Suche, Auswahl ändern, „Fahrzeug bearbeiten“, „Kilometerstand erfassen“ mit OK, `get_state`, `describe_command` über einen Eintrag, ein Handle mit fremder Instanzkennung, Abbruch ohne Speichern.
+- **Anwendungsinstanz je Person** (2026-12-14): Die Instanz hängt an Person und Kennung statt an der MCP-Session (siehe „Mehrere offene Commands“), und der Transport ist zustandslos (`HttpServletStatelessServerTransport` statt `HttpServletStreamableServerTransportProvider`). Das Servlet gibt Benutzer, Adresse und `User-Agent` mit jedem Request über den Transport-Kontext des SDK (`contextExtractor`) an den Werkzeugaufruf. Der Hinweis nach dem Ende wegen Leerlaufs ist entfallen, die Einstellung heißt `AppInstanceIdleMinutes` statt `SessionIdleMinutes` und hat die Vorgabe 30 statt 60. Durchgespielt an `fuhrpark` mit einem Skript und mit Claude Code: zwei gleichzeitige erste Aufrufe aus zwei MCP-Sessions landen in einer Instanz; ein Command ist von einem zweiten Client aus zu sehen und zu bedienen; `appinstance: "new"`, die Ablehnung ohne `appinstance` bei mehreren Instanzen, die Obergrenze, eine unbekannte Kennung und ein Handle mit fremder Kennung; Claude Code arbeitet nach einem neuen Deployment ohne Zutun weiter, auch über den Wechsel auf den zustandslosen Transport. Nicht erprobt: das Ende nach Leerlauf und die Adresse in Links zu Dokumenten und Uploads.
+- **Benannte Anwendungsinstanzen** (2026-12-14): `agent1` bis `agent6` statt zufälliger Kennung und `new`; das Handle heißt `agent1-k7f-c1` statt `c1-k7f`; `MaxAppInstancesPerUser` 6, `MaxOpenCommands` 3. Durchgespielt an `fuhrpark` mit einem Skript: sechs Instanzen, drei davon gleichzeitig bedient, Handle mit fremdem zufälligem Stück, ungültiger Name, vierter Command abgelehnt. Mit Claude Code und drei Subagents durchgespielt: Jeder arbeitete in seiner Instanz (`agent1` bis `agent3`), gab den Namen bei Aufrufen ohne Handle mit und ließ seine Commands offen; keine Ablehnung, kein Command in der falschen Instanz.
+- **`end_appinstance` und zwei Fristen** (2026-12-14): Der Agent beendet seine Anwendungsinstanz selbst; leere Instanzen enden nach wenigen Minuten ohne Aufruf (zum Testen 3, gedacht sind 10), solche mit offenen Commands nach 60. Durchgespielt an `fuhrpark` mit einem Skript: Beenden mit und ohne Namen, bei keiner und bei mehreren Instanzen, mit offenen Commands, mit ungespeicherten Änderungen (abgelehnt, dann mit `discard_changes`; gespeichert wurde nichts), altes Handle danach abgewiesen.
+- **Werkzeugaufrufe im JMX** (2026-12-14): Jeder Werkzeugaufruf erscheint als Ereignis „application log“ am MBean `ApplicationTelemetrics` (`ToolHandlers.call` über `McpAppLoader.logCall`): Client und Dauer, Benutzer, Werkzeug und worauf es zielt (Handle, Eintrag, Aktion, Tabelle), keine Feldwerte. Geprüft an `fuhrpark` mit einem JMX-Lauscher. Die Request-Zähler des MBeans füllt der Server nicht (`servedRequest`).
 - **Automatischer Abschluss am Eintrag** (2026-12-11): siehe „Starten“, Punkt 7. Geprüft an `simpleone`, „Cmd flow tests“, an den Einträgen und mit `describe_command`; gestartet wurde keiner davon. Der zusammengesetzte Start ohne inneren Command erschien bisher als einfacher Eintrag.
+- **Keine geerbte Auswahl** (2026-12-11): siehe „Tabellen“ und „Starten“, Punkt 9. Geprüft an `fuhrpark`: „Fahrzeug bearbeiten“ ohne `rows` wird nach dem Öffnen der Trefferliste und nach „Aktualisieren“ abgelehnt, mit `rows` oder nach eigenem `select_rows` gestartet; „Kilometerstand erfassen“ und „Fahrzeugdaten bearbeiten“ starten ohne `rows`. An `simpleone`: Ein Eintrag ohne Seite aus „Cmd flow tests“ wird ohne `rows` abgelehnt.
+- **100 Zeilen je Tabelle** (2026-12-11): Vorgabe von 20 auf 100 gehoben und an beiden Anwendungen gemessen, siehe `feedback.md`, Abschnitt 2.
 - **Master und Detail an Tabellen** (2026-12-11): siehe „Tabellen“. Geprüft an `simpleone`, „Complex Edit Order“: „Account Positions“ und „History“ nennen `OrderPosition`; nach `select_rows` dort lädt „History“ neu.
 - **Mehrfachausführung am Eintrag** (2026-12-11): siehe „Starten“, Punkt 8. Geprüft an `simpleone`, „Cmd flow tests“, an den Einträgen mit einer und mit drei ausgewählten Zeilen; gestartet wurde keiner davon.
 - **Conclusion-Kennungen und Handle** (2026-12-10): `action` ist der `conclusionName` der Runtime statt eines Hashes. Jedes Werkzeug, das in einem Command arbeitet, nennt dessen Handle; `switch_command` und der aktive Command sind entfallen, es bleiben zehn Werkzeuge. Durchgespielt an `fuhrpark` mit dem Skript: drei Commands nebeneinander, Aufrufe für verschiedene Handles gleichzeitig abgeschickt, Teilschritt sperrt die übrigen und nennt sein Handle, Abbruch des Teilschritts liefert den Zustand des Ausgangs-Commands, Abbruch eines eigenständigen Commands nur Meldung und `openCommands`. Gespeichert wurde dabei nichts.
 
 Befunde aus den Stufen:
 
-- **Session:** Das SDK gibt bei jedem Werkzeugaufruf die ID der MCP-Session und Name und Version des Clients mit. Eine Anwendungsinstanz hängt an der MCP-Session. Beendet der Client die Session, fährt der Server die Instanz herunter; sonst nach 60 Minuten ohne Aufruf (einstellbar).
+- **Session:** Eine MCP-Session gibt es seit dem 2026-12-14 nicht mehr; der zustandslose Transport des SDK reicht dem Werkzeug nur, was das Servlet an den Request hängt. Die Anwendungsinstanz gehört der Person; der Agent beendet sie mit `end_appinstance`, sonst endet sie nach Leerlauf (ohne offenen Command nach wenigen Minuten, mit nach 60).
 - **Beschreibung eines Commands in der Übersicht:** Der Tooltip, den die Runtime liefert, ist ein Kommentar aus dem Modell oder, wenn keiner da ist, die Berechtigungen. Das Feld heißt deshalb `description`, nicht „Berechtigungen“.
 - **Mehrdeutigkeit:** In `simpleone` steht derselbe Command mehrfach im selben Menü mit gleicher Beschriftung und verschiedenen Parametern („Reset Order“ viermal, „Search Orders“ zweimal). Daraus ist die Kennung je Eintrag entstanden, siehe „Commands – Starten“.
 - **Konfiguration der Testanwendung:** `simpleone` hat im Modell `org.modellwerkstatt.simple.infra.configs` eine eigene `OFXConfig` namens `McpConfig`, kopiert von `TurkuConfig`: AppFactory `org.modellwerkstatt.mcpme.core.McpAppFactory` mit `FixedUser`, `ShowFolded` und `MaxOpenCommands`, Druckfabrik `org.modellwerkstatt.mcpme.print.McpPrintFactory` mit Pfaden für `red11`. Der Build nimmt die daraus generierte `McpConfig.xml`.

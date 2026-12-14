@@ -1,9 +1,10 @@
 package org.modellwerkstatt.mcpme;
 
+import io.modelcontextprotocol.common.McpTransportContext;
 import io.modelcontextprotocol.server.McpServer;
-import io.modelcontextprotocol.server.McpServerFeatures.SyncToolSpecification;
-import io.modelcontextprotocol.server.McpSyncServer;
-import io.modelcontextprotocol.server.transport.HttpServletStreamableServerTransportProvider;
+import io.modelcontextprotocol.server.McpStatelessServerFeatures.SyncToolSpecification;
+import io.modelcontextprotocol.server.McpStatelessSyncServer;
+import io.modelcontextprotocol.server.transport.HttpServletStatelessServerTransport;
 import io.modelcontextprotocol.spec.McpSchema;
 import io.modelcontextprotocol.spec.McpSchema.Tool;
 import jakarta.servlet.ServletConfig;
@@ -45,10 +46,9 @@ public class McpmeServlet extends HttpServlet {
 
     private static final String SERVER_NAME = "mcpme";
     private static final String SERVER_VERSION = "0.1";
-    private static final String SESSION_HEADER = "Mcp-Session-Id";
 
-    private HttpServletStreamableServerTransportProvider transport;
-    private McpSyncServer mcpServer;
+    private HttpServletStatelessServerTransport transport;
+    private McpStatelessSyncServer mcpServer;
     private McpAppLoader application;
     /** Die Anmeldung aus der Konfiguration der Anwendung; null nur, wenn keine Anwendung konfiguriert ist. */
     private IMcpAuth auth;
@@ -90,9 +90,14 @@ public class McpmeServlet extends HttpServlet {
             }
         }
 
-        transport = HttpServletStreamableServerTransportProvider.builder()
-                .mcpEndpoint(MCP_ENDPOINT)
+        // Zustandsloser Transport: Er vergibt keine Mcp-Session-Id und hält nichts zwischen zwei Requests.
+        // Was ein Aufruf braucht, trägt er selbst: die Person aus der Anmeldung und, im Handle oder in
+        // 'appinstance', die Kennung der Anwendungsinstanz (McpAppLoader.instanceFor).
+        transport = HttpServletStatelessServerTransport.builder()
+                .messageEndpoint(MCP_ENDPOINT)
+                .contextExtractor(McpmeServlet::signedIn)
                 .build();
+        int idleMinutes = application == null ? 0 : application.getFactory().getAppInstanceIdleMinutes();
 
         ToolHandlers handlers = new ToolHandlers(application);
         List<SyncToolSpecification> tools = new ArrayList<>();
@@ -106,8 +111,8 @@ public class McpmeServlet extends HttpServlet {
         String appInfo = application == null ? "no application" : application.getAppNameAndVersion();
         mcpServer = McpServer.sync(transport)
                 .serverInfo(SERVER_NAME, SERVER_VERSION)
-                .instructions(instructions(appInfo,
-                        application == null ? 0 : application.getFactory().getSessionIdleMinutes()))
+                .instructions(instructions(appInfo, idleMinutes,
+                        application == null ? 0 : application.getFactory().getEmptyAppInstanceIdleMinutes()))
                 .capabilities(McpSchema.ServerCapabilities.builder().tools(false).build())
                 .tools(tools)
                 .build();
@@ -135,17 +140,14 @@ public class McpmeServlet extends HttpServlet {
      *  2. Für welchen Benutzer gilt der Request?  --keiner-->  die Anmeldung hat abgelehnt (401), fertig
      *     |  Benutzername
      *     v
-     *  3. Gehört die MCP-Session dieser Person?  --nein-->  403, fertig
-     *     |  ja (oder noch keine Session)
-     *     v
-     *  4. MCP-Transport: Protokoll, Tool-Aufruf, Antwort
+     *  3. Benutzer und Adresse an den Request hängen
      *     |
      *     v
-     *  5. Hat der Client die Session beendet?  --ja-->  Anwendungsinstanz herunterfahren
+     *  4. MCP-Transport: Protokoll, Tool-Aufruf in einer Anwendungsinstanz dieses Benutzers, Antwort
      * </pre>
      *
      * Die Schritte 1 und 2 erledigt die konfigurierte Anmeldung ({@link IMcpAuth}); das Servlet kennt
-     * weder Token noch OAuth. Die Schritte 3 bis 5 gelten für jede Art der Anmeldung gleich.
+     * weder Token noch OAuth. Die Schritte 3 und 4 gelten für jede Art der Anmeldung gleich.
      *
      * Schritt 0 braucht keine Anmeldung: Die Adresse zum Hochladen hat der Server der angemeldeten Person
      * im Zustand eines Upload-Felds genannt, sie ist nicht zu erraten und gilt für eine Datei ({@link #upload}).
@@ -156,11 +158,11 @@ public class McpmeServlet extends HttpServlet {
      *   <li>GET /.well-known/oauth-protected-resource: Schritt 1 antwortet mit den Angaben.</li>
      *   <li>GET /oauth/authorize, POST /oauth/token: Schritt 1 reicht an Entra ID weiter; der Client
      *       hat danach ein Zugriffstoken.</li>
-     *   <li>POST /mcp mit Token (initialize): Schritt 2 liefert den Benutzernamen; eine Session gibt es
-     *       noch nicht, der Transport legt sie in Schritt 4 an und nennt sie dem Client.</li>
-     *   <li>Jeder weitere POST /mcp trägt Token und Mcp-Session-Id: Schritt 3 bindet die Session beim
-     *       ersten Mal an die Person und prüft sie danach. Der erste Tool-Aufruf startet in Schritt 4 die
-     *       Anwendungsinstanz dieser Session mit diesem Benutzer (McpApplication.instanceFor).</li>
+     *   <li>POST /mcp mit Token (initialize): Schritt 2 liefert den Benutzernamen, der Transport antwortet
+     *       in Schritt 4. Eine MCP-Session legt er nicht an.</li>
+     *   <li>Jeder weitere POST /mcp trägt das Token. Der erste Tool-Aufruf startet in Schritt 4 eine
+     *       Anwendungsinstanz für diesen Benutzer (McpAppLoader.instanceFor); spätere Aufrufe desselben
+     *       Benutzers finden sie wieder, von welchem Client sie auch kommen.</li>
      * </ol>
      *
      * Beispiel Demo: Schritt 1 antwortet auf die Frage nach Angaben mit 404 (keine Anmeldung nötig),
@@ -197,27 +199,18 @@ public class McpmeServlet extends HttpServlet {
             return;
         }
 
-        // 3. Eine MCP-Session gehört für ihre ganze Dauer einer Person. Der erste Request mit einer
-        //    Mcp-Session-Id bindet sie; kommt später eine andere Person damit, wird sie abgewiesen.
-        //    Der allererste Request (initialize) hat noch keine Session.
-        String session = request.getHeader(SESSION_HEADER);
-        if (session != null && !application.bindUser(session, user, address.baseUrl())) {
-            Dux.hl("session " + session + " used by another person (" + user + ")");
-            response.sendError(HttpServletResponse.SC_FORBIDDEN, "This session belongs to another person.");
-            return;
-        }
+        // 3. Benutzer, Adresse und Name des Clients reisen mit dem Request: Der Transport liest sie in
+        //    signedIn() und gibt sie dem Tool-Aufruf mit.
+        request.setAttribute(ToolHandlers.USER, user);
+        request.setAttribute(ToolHandlers.BASE_URL, address.baseUrl());
+        String client = request.getHeader("User-Agent");
+        request.setAttribute(ToolHandlers.CLIENT, client == null ? "" : client);
 
         // 4. Der Transport des MCP-SDK verarbeitet den Request: Er liest die Nachricht, ruft bei einem
-        //    Tool-Aufruf ToolHandlers.call und schreibt die Antwort. ToolHandlers holt die Anwendungsinstanz
-        //    der Session; sie läuft unter dem in Schritt 3 gebundenen Benutzer.
-        boolean endsSession = "DELETE".equals(request.getMethod()) && session != null;
+        //    Tool-Aufruf ToolHandlers.call und schreibt die Antwort. ToolHandlers holt eine Anwendungsinstanz
+        //    des Benutzers aus Schritt 2; welche, sagt der Aufruf. Eine MCP-Session gibt es nicht, und eine
+        //    Instanz endet nur nach Leerlauf (McpAppLoader.closeIdleInstances).
         transport.service(request, response);
-
-        // 5. Mit DELETE beendet der Client seine MCP-Session: die Anwendungsinstanz dazu herunterfahren.
-        //    Sessions, die nur liegen bleiben, räumt McpApplication nach SessionIdleMinutes ab.
-        if (endsSession) {
-            application.closeInstance(session);
-        }
     }
 
     /**
@@ -313,7 +306,19 @@ public class McpmeServlet extends HttpServlet {
         }
     }
 
-    private static String instructions(String appInfo, int idleMinutes) {
+    /** Was das Servlet in Schritt 3 an den Request gehängt hat, als Kontext für den Tool-Aufruf. */
+    private static McpTransportContext signedIn(HttpServletRequest request) {
+        Object user = request.getAttribute(ToolHandlers.USER);
+        Object baseUrl = request.getAttribute(ToolHandlers.BASE_URL);
+        Object client = request.getAttribute(ToolHandlers.CLIENT);
+        if (user == null || baseUrl == null) {
+            return McpTransportContext.EMPTY;
+        }
+        return McpTransportContext.create(Map.of(ToolHandlers.USER, user, ToolHandlers.BASE_URL, baseUrl,
+                ToolHandlers.CLIENT, client == null ? "" : client));
+    }
+
+    private static String instructions(String appInfo, int idleMinutes, int emptyIdleMinutes) {
         return "This server operates the business application '" + appInfo + "' on behalf of the signed-in person, "
                 + "with that person's permissions. "
                 + "The application consists of commands. Call get_overview to see which commands can be started. "
@@ -324,11 +329,17 @@ public class McpmeServlet extends HttpServlet {
                 + "While a command is marked 'mustCompleteFirst', only it can be operated. "
                 + "Conclusion actions are the steps that complete or advance the current page of a command "
                 + "(in the application's model: page conclusions). "
-                + "All calls over one connection share one session of the application with the same open "
-                + "commands. Agents that share a connection, for example subagents, see and "
-                + "change the same session, so let only one agent at a time operate the application."
+                + "Open commands live in an appinstance: an instance of the application that runs for the "
+                + "signed-in person, with its own open commands. It does not belong to the connection: it is "
+                + "still there after a reconnect. Let only one agent at a time operate an appinstance; agents "
+                + "that work in parallel, for example subagents, each take one of their own ('agent1', "
+                + "'agent2', ...; see get_overview). get_overview names the appinstance under "
+                + "'application.appinstance', and every handle begins with that name."
+                + " End an appinstance with end_appinstance when the work in it is done."
+                + (emptyIdleMinutes <= 0 || emptyIdleMinutes == idleMinutes ? "" : " Without open commands the "
+                + "server ends it by itself after " + emptyIdleMinutes + " minutes without a call.")
                 + (idleMinutes <= 0 ? "" : " After " + idleMinutes + " minutes without a call the server "
-                + "ends the session: open commands are closed and their unsaved changes are lost.");
+                + "ends an appinstance in any case: open commands are closed and their unsaved changes are lost.");
     }
 
     /** Init-Parameter; ein nicht ersetzter Platzhalter der web.xml-Vorlage gilt als nicht gesetzt. */

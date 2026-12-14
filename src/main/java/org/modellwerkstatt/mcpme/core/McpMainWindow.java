@@ -51,6 +51,8 @@ public class McpMainWindow implements IToolkit_MainWindow {
 
     private final List<McpCommandUi> openCommandUis = new ArrayList<>();
     private McpCommandUi activeCommandUi;
+    /** Der offene Command, den die Runtime zuletzt von sich aus nach vorn geholt hat; siehe takeFocusedTab. */
+    private McpCommandUi focusedByRuntime;
     private McpCommandUi promptUi;
     private boolean modalLock;
     private int commandCounter;
@@ -135,12 +137,12 @@ public class McpMainWindow implements IToolkit_MainWindow {
     }
 
     /**
-     * Das Handle für den nächsten Command: Zähler und Kennung der Instanz, etwa c3-k7f. Die Kennung
-     * unterscheidet es von einem c3 einer früheren Instanz, deren Commands es nicht mehr gibt.
+     * Das Handle für den nächsten Command: Kennung der Instanz, dann der Zähler, etwa agent1-k7f-c3. Das
+     * Gröbere steht vorn. Das zufällige Stück unterscheidet es von einem c3 einer früheren Instanz gleichen Namens.
      */
     public String nextCommandHandle() {
         commandCounter++;
-        return "c" + commandCounter + "-" + instanceTag;
+        return instanceTag + "-c" + commandCounter;
     }
 
     public void promptOpened(McpCommandUi ui) {
@@ -236,6 +238,17 @@ public class McpMainWindow implements IToolkit_MainWindow {
     @Override
     public void focusTab(IToolkit_CommandContainerUi ui) {
         activeCommandUi = (McpCommandUi) ui;
+        focusedByRuntime = (McpCommandUi) ui;
+    }
+
+    /**
+     * Welchen offenen Command die Runtime seit dem letzten Aufruf dieser Methode nach vorn geholt hat, oder null.
+     * Daran erkennt der Server einen Start, der nichts gestartet hat, weil der Command schon läuft.
+     */
+    public McpCommandUi takeFocusedTab() {
+        McpCommandUi focused = focusedByRuntime;
+        focusedByRuntime = null;
+        return focused;
     }
 
     @Override
@@ -289,7 +302,7 @@ public class McpMainWindow implements IToolkit_MainWindow {
 
     @Override
     public void distributeTermEventOnOtherInstance(GlobalCmdTermEvent evnt) {
-        // Jede MCP-Session hat genau eine Anwendungsinstanz.
+        // Die Anwendungsinstanzen kennen einander nicht.
     }
 
     // ---- IToolkit_MainWindow: Threads ------------------------------------------------------------

@@ -41,10 +41,17 @@ Ten tools, the same for every application:
 | `select_rows` | Set the row selection of a table |
 | `conclude` | Run a conclusion action of the page, such as saving or moving on |
 | `cancel_command` | Cancel an open command |
+| `end_appinstance` | End an appinstance when the work in it is done |
 
-A started command stays open under a handle (`c1-k7f`, `c2-k7f`, …; the part after the dash names the
-session of the application, so a handle of an earlier session is recognised and refused with an
-explanation). Every tool that works in a command
+A started command stays open under a handle (`agent1-k7f-c1`, `agent1-k7f-c2`, …: the appinstance, a
+random part and a counter; by the random part a handle of an earlier appinstance of the same name is
+recognised and refused with an explanation).
+An appinstance is an instance of the application that runs for the signed-in person, with its own open
+commands. It does not belong to the MCP connection: it is still there after a reconnect. It ends when
+the agent calls `end_appinstance`, or by itself after `EmptyAppInstanceIdleMinutes` without a call if
+no command is open, after `AppInstanceIdleMinutes` otherwise. A person can have several, named `agent1` to
+`agent<MaxAppInstancesPerUser>`, so that agents working in parallel, for example subagents, each take
+their own; an agent names its appinstance with `appinstance` in every call that has no handle. Every tool that works in a command
 takes that handle, so calls for different open commands can be sent together. Every changing tool
 returns the state of the command it addressed or opened, so the agent does not have to ask again.
 What the agent already got for that command and what is the same since is left out and only listed
@@ -102,23 +109,26 @@ Settings of the application factory:
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `MaxRowsPerTable` | `20` | Rows of a table in one result |
-| `MaxOpenCommands` | `5` | Commands that may be open side by side |
+| `MaxRowsPerTable` | `100` | Rows of a table in one result |
+| `MaxOpenCommands` | `3` | Commands that may be open side by side in one appinstance |
 | `ShowFolded` | `true` | Include fields and columns the user interface folds away |
-| `SessionIdleMinutes` | `60` | Idle time after which a session is closed |
+| `MaxAppInstancesPerUser` | `6` | Appinstances one person may have side by side, `agent1` to `agent6` |
+| `AppInstanceIdleMinutes` | `60` | Minutes without a call after which an appinstance with open commands is closed |
+| `EmptyAppInstanceIdleMinutes` | `3` | The same for an appinstance without open commands |
 | `PublicUrl` | from the request | Address of the endpoint as clients see it |
 | `TraceCalls` | `false` | Write every tool call with its arguments and the shortened answer to `mcpme.log` |
 
 ## Sign-in
 
 Sign-in is separate from the rest of McpME. The servlet asks one `IMcpAuth` for the user of every
-request and binds the MCP session to that person; `McpmeServlet.service` documents the steps. The
+request and hands that person to the tool call, which works in an application instance of that
+person; `McpmeServlet.service` documents the steps. The
 configuration of the application must contain exactly one of these elements:
 
 | Element | Sign-in |
 | --- | --- |
 | `org.modellwerkstatt.mcpme.auth.entraid.EntraIdMcpAuth` | Through Entra ID |
-| `org.modellwerkstatt.mcpme.auth.demo.DemoMcpAuth` | None. Every session runs as the one user given as its argument. For development only. |
+| `org.modellwerkstatt.mcpme.auth.demo.DemoMcpAuth` | None. Every appinstance runs as the one user given as its argument. For development only. |
 
 With `EntraIdMcpAuth`, McpME is an OAuth resource server. It checks the access token of every
 request and answers `401` with a pointer to its metadata (RFC 9728). The element takes tenant,
