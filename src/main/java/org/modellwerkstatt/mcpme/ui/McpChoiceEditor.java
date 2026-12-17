@@ -10,7 +10,7 @@ import java.util.List;
  * Ein Auswahlfeld: Status oder Reference. Beide bieten eine Liste von Texten an; der Agent wählt
  * einen davon. Ein Status meldet der Runtime den Index des Eintrags, eine Reference den Text.
  */
-public class McpChoiceEditor extends McpEditor implements IToolkit_StatusEditor, IToolkit_ReferenceEditor {
+public class    McpChoiceEditor extends McpEditor implements IToolkit_StatusEditor, IToolkit_ReferenceEditor {
 
     private List<String> items = new ArrayList<>();
     private int selectedIndex = -1;

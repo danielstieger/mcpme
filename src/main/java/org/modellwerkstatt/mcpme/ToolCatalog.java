@@ -131,8 +131,12 @@ public final class ToolCatalog {
                         + "commands. Every changing tool returns the same structure, but leaves out what it "
                         + "already returned for that command and what is the same since: 'unchanged' lists "
                         + "those forms and tables by their identifiers, and 'commands', 'html' or 'charts'. "
-                        + "A table whose rows are the same but whose selection changed comes with "
-                        + "'unchangedRows' instead of its columns and first rows. What a result neither "
+                        + "A form in which only some fields changed comes with 'unchangedFields' and "
+                        + "those fields only; its other fields are as you last got them. "
+                        + "A table whose rows or selection changed comes with 'unchangedRows', without its "
+                        + "columns, and with only the rows that are new or different at their position: a "
+                        + "row shown replaces the one at that position, positions from 'rowCount' on are "
+                        + "gone, and all other rows are as you last got them. What a result neither "
                         + "shows nor lists under 'unchanged' is no longer on the page. Call get_state "
                         + "whenever you do not have the unchanged parts any more, or have never seen them "
                         + "because another agent on the same connection got them. "
@@ -143,9 +147,10 @@ public final class ToolCatalog {
                         + "Every call names its command, so calls for different open commands can be sent "
                         + "together; the server runs them one after the other. "
                         + "A table row is a list: its position first, then the cell texts in column order. "
-                        + "A table shows its first rows and its selected rows; 'rowCount' is the total, "
-                        + "get_rows returns the others. 'documents' lists what the application handed over "
-                        + "to open during the call: PDF documents and links, each with a URL to fetch. "
+                        + "A table shows its first rows, up to 'application.limits.rowsPerTable' of "
+                        + "get_overview, and its selected rows; 'rowCount' is the total, get_rows returns "
+                        + "the others. 'documents' lists what the application handed over to open during "
+                        + "the call: PDF documents and links, each with a URL to fetch. "
                         + "'charts' holds the data of the charts on the page. "
                         + "A field of kind 'file' takes a file: it is not set with set_fields; send the file "
                         + "over HTTP to the url in the field's 'upload' entry. A field of kind 'image' shows "
@@ -158,7 +163,8 @@ public final class ToolCatalog {
         tools.add(tool(GET_ROWS, "Get rows",
                 "Returns rows of a table of an open command: a range by position, the matches of a text "
                         + "search over the cell texts, or both. A row is a list: its position first, then the "
-                        + "cell texts in column order.",
+                        + "cell texts in column order. One call returns at most "
+                        + "'application.limits.rowsPerTable' rows (see get_overview).",
                 readOnly(),
                 schema(props(
                         "handle", string(HANDLE),

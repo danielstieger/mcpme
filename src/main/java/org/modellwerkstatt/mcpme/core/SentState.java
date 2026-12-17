@@ -14,8 +14,12 @@ import java.util.Map;
  * Verglichen wird, was der Agent sieht, also die fertige Ausgabe, nicht die Daten der Runtime. Was ein
  * Ergebnis weder ausschreibt noch unter 'unchanged' nennt, gibt es auf der Seite nicht mehr.
  *
- * Bei einer Tabelle sind Auswahl und Zeilen getrennt: Ändert sich nur die Auswahl, kommt die Tabelle
- * ohne Spalten und ohne ihre ersten Zeilen, mit 'unchangedRows'.
+ * Bei einem Formular wird je Feld verglichen: Sind es dieselben Felder in derselben Reihenfolge, kommt das
+ * Formular nur mit den geänderten Feldern, mit 'unchangedFields'.
+ *
+ * Bei einer Tabelle wird je Position verglichen: Ist ihr Kopf mit den Spalten gleich, kommt sie ohne
+ * Spalten und nur mit den Zeilen, die an ihrer Position neu oder anders sind, mit 'unchangedRows'. Eine
+ * verschobene Zeile ist an ihrer neuen Position anders und kommt deshalb neu; die Position bleibt die Adresse.
  */
 final class SentState {
 
@@ -42,11 +46,14 @@ final class SentState {
             List<Map<String, Object>> kept = new ArrayList<>();
             for (Map<String, Object> form : forms) {
                 String id = (String) form.get("form");
+                Map<String, Object> sent = (Map<String, Object>) blocks.get("form " + id);
                 now.put("form " + id, copy(form));
-                if (!full && form.equals(blocks.get("form " + id))) {
+                if (full || sent == null) {
+                    kept.add(form);
+                } else if (form.equals(sent)) {
                     unchanged.add(id);
                 } else {
-                    kept.add(form);
+                    kept.add(changedFields(form, sent));
                 }
             }
             replace(state, "forms", kept);
@@ -57,38 +64,14 @@ final class SentState {
             List<Map<String, Object>> kept = new ArrayList<>();
             for (Map<String, Object> table : tables) {
                 String id = (String) table.get("table");
-                List<Object> rows = (List<Object>) table.get("rows");
-                int first = Math.min(Math.min(maxRows, ((Number) table.get("rowCount")).intValue()), rows.size());
-
-                // Spalten, Gesamtzahl und die ersten Zeilen ...
-                Map<String, Object> content = new LinkedHashMap<>(table);
-                content.remove("selection");
-                content.remove("selectionBy");
-                content.remove("selectionSummary");
-                content.put("rows", new ArrayList<>(rows.subList(0, first)));
-                // ... und getrennt davon die Auswahl mit den ausgewählten Zeilen jenseits der ersten.
-                Map<String, Object> selection = new LinkedHashMap<>();
-                selection.put("table", id);
-                selection.put("unchangedRows", true);
-                if (first < rows.size()) {
-                    selection.put("rows", new ArrayList<>(rows.subList(first, rows.size())));
-                }
-                selection.put("selection", table.get("selection"));
-                if (table.containsKey("selectionBy")) {
-                    selection.put("selectionBy", table.get("selectionBy"));
-                }
-                if (table.containsKey("selectionSummary")) {
-                    selection.put("selectionSummary", table.get("selectionSummary"));
-                }
-
-                now.put("table " + id, copy(content));
-                now.put("selection " + id, copy(selection));
-                if (full || !content.equals(blocks.get("table " + id))) {
+                Map<String, Object> sent = (Map<String, Object>) blocks.get("table " + id);
+                now.put("table " + id, copy(table));
+                if (full || sent == null) {
                     kept.add(table);
-                } else if (selection.equals(blocks.get("selection " + id))) {
+                } else if (table.equals(sent)) {
                     unchanged.add(id);
                 } else {
-                    kept.add(selection);
+                    kept.add(changedRows(table, sent, maxRows));
                 }
             }
             replace(state, "tables", kept);
@@ -110,6 +93,87 @@ final class SentState {
             state.put("unchanged", unchanged);
         }
         blocks = now;
+    }
+
+    /**
+     * Das Formular nur mit den Feldern, die anders sind als zuletzt geliefert. Das geht, solange es dieselben
+     * Felder in derselben Reihenfolge sind und sich am Formular selbst nichts geändert hat; sonst kommt es ganz.
+     */
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> changedFields(Map<String, Object> form, Map<String, Object> sent) {
+        List<Map<String, Object>> fields = (List<Map<String, Object>>) form.get("fields");
+        List<Map<String, Object>> sentFields = (List<Map<String, Object>>) sent.get("fields");
+        if (fields.size() != sentFields.size() || !without(form, List.of("fields")).equals(without(sent, List.of("fields")))) {
+            return form;
+        }
+        List<Map<String, Object>> changed = new ArrayList<>();
+        for (int i = 0; i < fields.size(); i++) {
+            if (!fields.get(i).get("field").equals(sentFields.get(i).get("field"))) {
+                return form;
+            }
+            if (!fields.get(i).equals(sentFields.get(i))) {
+                changed.add(fields.get(i));
+            }
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("form", form.get("form"));
+        result.put("unchangedFields", true);
+        result.put("fields", changed);
+        return result;
+    }
+
+    /** Was sich an einer Tabelle ändert, solange die Seite steht; alles andere ist ihr Kopf. */
+    private static final List<String> TABLE_VALUES =
+            List.of("rowCount", "rows", "selection", "selectionBy", "summary", "selectionSummary");
+
+    /**
+     * Die Tabelle ohne Kopf und nur mit den Zeilen, die an ihrer Position neu oder anders sind als zuletzt
+     * geliefert; dazu Gesamtzahl, Auswahl und Summenzeilen, wie sie jetzt sind. Ausgewählte Zeilen jenseits
+     * der ersten stehen immer dabei. Ist der Kopf anders, etwa die Spalten, kommt die Tabelle ganz.
+     */
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> changedRows(Map<String, Object> table, Map<String, Object> sent,
+                                                   int maxRows) {
+        if (!without(table, TABLE_VALUES).equals(without(sent, TABLE_VALUES))) {
+            return table;
+        }
+        List<Object> rows = (List<Object>) table.get("rows");
+        List<Object> sentRows = (List<Object>) sent.get("rows");
+        int first = firstRows(table, maxRows);
+        int sentFirst = firstRows(sent, maxRows);
+        List<Object> shown = new ArrayList<>();
+        for (int i = 0; i < first; i++) {
+            if (i >= sentFirst || !rows.get(i).equals(sentRows.get(i))) {
+                shown.add(rows.get(i));
+            }
+        }
+        shown.addAll(rows.subList(first, rows.size()));
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("table", table.get("table"));
+        result.put("unchangedRows", true);
+        result.put("rowCount", table.get("rowCount"));
+        if (!shown.isEmpty()) {
+            result.put("rows", shown);
+        }
+        for (String key : List.of("selection", "selectionBy", "summary", "selectionSummary")) {
+            if (table.containsKey(key)) {
+                result.put(key, table.get(key));
+            }
+        }
+        return result;
+    }
+
+    /** Wie viele der Zeilen die ersten der Tabelle sind; was in 'rows' danach kommt, sind ausgewählte Zeilen. */
+    private static int firstRows(Map<String, Object> table, int maxRows) {
+        int rowCount = ((Number) table.get("rowCount")).intValue();
+        return Math.min(Math.min(maxRows, rowCount), ((List<?>) table.get("rows")).size());
+    }
+
+    private static Map<String, Object> without(Map<String, Object> map, List<String> keys) {
+        Map<String, Object> rest = new LinkedHashMap<>(map);
+        rest.keySet().removeAll(keys);
+        return rest;
     }
 
     private static void replace(Map<String, Object> state, String key, List<Map<String, Object>> kept) {

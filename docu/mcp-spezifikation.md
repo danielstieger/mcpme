@@ -88,7 +88,7 @@ Stand der Recherche vom 2026-11-17, nicht erprobt.
 - Die Anwendungsinstanzen einer Person heißen `agent1` bis `agent<MaxAppInstancesPerUser>`. Ein Handle beginnt mit dem Namen seiner Instanz und einem zufälligen Stück, etwa `agent1-k7f-c3`. Über Person und Name findet der Server die Instanz; eine MCP-Session gibt es nicht.
   - Das zufällige Stück entsteht beim Start der Instanz. Passt es nicht, stammt das Handle aus einer früheren Instanz gleichen Namens (Leerlauf, Neustart, neues Deployment). Die Ablehnung sagt das und dass die damals offenen Commands geschlossen und ungespeicherte Änderungen verloren sind.
   - Ein Aufruf ohne Handle (`get_overview`, `describe_command`, `start_command` von der Startseite oder direkt) nennt seine Instanz mit `appinstance`; sie startet, wenn es sie noch nicht gibt. Ohne die Angabe gilt die einzige Instanz der Person, und hat sie keine, startet `agent1`. Hat sie mehrere, lehnt der Server ab und zählt sie auf.
-  - Gedacht ist das für Agenten, die nebeneinander arbeiten, etwa Subagents: Jeder bekommt einen eigenen Namen und damit eigene offene Commands, eine eigene Obergrenze und keine Sperre durch die anderen. `get_overview` nennt den Namen unter `application.appinstance` und die Grenzen unter `application.limits`.
+  - Gedacht ist das für Agenten, die nebeneinander arbeiten, etwa Subagents: Jeder bekommt einen eigenen Namen und damit eigene offene Commands, eine eigene Obergrenze und keine Sperre durch die anderen. `get_overview` nennt den Namen unter `application.appinstance` und die Grenzen unter `application.limits`: `appinstances`, `openCommandsPerAppinstance` und `rowsPerTable` (Zeilen je Tabelle in einem Ergebnis und je `get_rows`).
   - Die Instanz gehört der Person, nicht der Verbindung: Nach einem Reconnect sind die offenen Commands noch da, und zwei Clients derselben Person arbeiten in derselben Instanz, solange keiner eine andere nennt.
   - Eine Instanz endet auf drei Wegen. Dass ein Client geht, erfährt der Server nicht.
     - Der Agent beendet sie mit `end_appinstance`, wenn seine Arbeit darin fertig ist; ein Subagent, bevor er zurückmeldet. Bei ungespeicherten Änderungen nur mit `discard_changes`.
@@ -263,11 +263,15 @@ Der Zustand stand bisher in jedem Ergebnis vollständig. Seit 2026-12-11 merkt s
 
 - **Blöcke** sind jedes Formular, jede Tabelle, `commands`, `html` und `charts`. Verglichen wird die fertige Ausgabe, also was der Agent sieht.
 - Ein unveränderter Block fehlt im Ergebnis; seine Kennung steht unter `unchanged`, etwa `["form1", "Zuordnung", "commands"]`.
-- **Tabellen:** Zeilen und Auswahl werden getrennt verglichen. Sind Spalten, Gesamtzahl und die ersten Zeilen gleich und nur die Auswahl anders, kommt die Tabelle mit `unchangedRows: true`, der Auswahl und den ausgewählten Zeilen jenseits der ersten Zeilen.
+- **Formulare:** Innerhalb eines Formulars wird je Feld verglichen (seit 2026-12-17). Sind es dieselben Felder in derselben Reihenfolge und ist der Kopf des Formulars (Titel, Gruppe) gleich, kommt das Formular mit `unchangedFields: true` und nur den geänderten Feldern, jedes vollständig beschrieben. Kommt ein Feld dazu oder fällt eines weg, kommt das Formular ganz.
+- **Tabellen:** Innerhalb einer Tabelle wird je Position verglichen (seit 2026-12-17). Ist der Kopf der Tabelle gleich (Titel, Gruppe, `detailOf`, Spalten), kommt sie mit `unchangedRows: true`, ohne Spalten und nur mit den Zeilen, die an ihrer Position neu oder anders sind; dazu immer `rowCount`, die Auswahl, die Summenzeilen und die ausgewählten Zeilen jenseits der ersten Zeilen. Für den Agenten heißt das: Eine gezeigte Zeile ersetzt die an derselben Position, Positionen ab `rowCount` gibt es nicht mehr, alles andere ist wie zuletzt geliefert.
+  - Eine geänderte Zelle oder eine am Ende angehängte Zeile kostet eine Zeile. Eine in der Mitte eingefügte oder gelöschte Zeile bringt alle Zeilen dahinter neu, weil sie an einer anderen Position stehen. Lädt die Anwendung die Liste neu, kommen alle Zeilen, deren Position sich ändert.
+  - Ändert sich nur die Auswahl, kommt die Tabelle ebenso, ohne `rows` (außer ausgewählten Zeilen jenseits der ersten).
+  - Die Position bleibt die Adresse einer Zeile; eine Kennung je Zeile gibt es nicht.
 - Was ein Ergebnis weder ausschreibt noch unter `unchanged` nennt, gibt es auf der Seite nicht mehr.
 - Immer vollständig sind das erste Ergebnis zu einem Handle und jedes Ergebnis von `get_state`. Das ist der Weg für einen Agenten, der die weggelassenen Teile nicht mehr hat (gekürzter Kontext) oder nie hatte (zweiter Agent auf derselben Verbindung).
 - `command`, `page`, Meldungen, `openCommands`, `conclusionActions` und `cancelable` stehen immer da.
-- Einen Diff auf Zeilenebene gibt es nicht. Er bräuchte eine Kennung je Zeile, die die Position als Adresse ersetzt; zurückgestellt, siehe `feedback.md`.
+- Eine Kennung je Zeile gibt es nicht. Sie würde das Einfügen in der Mitte auf eine Zeile verkleinern, müsste aber die Position als Adresse ersetzen; zurückgestellt, siehe `feedback.md`.
 
 Gemessen an `fuhrpark` (2026-12-11, Größe des JSON-Texts): `select_rows` in der Trefferliste 3110 → 662 Bytes, OK in „Kilometerstand erfassen“ (Zustand von „Fahrzeug bearbeiten“) 4861 → 821 Bytes.
 

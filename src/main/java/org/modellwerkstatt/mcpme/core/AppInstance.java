@@ -207,6 +207,7 @@ public class AppInstance {
         Map<String, Object> limits = new LinkedHashMap<>();
         limits.put("appinstances", factory.getMaxAppInstancesPerUser());
         limits.put("openCommandsPerAppinstance", factory.getMaxOpenCommands());
+        limits.put("rowsPerTable", factory.getMaxRowsPerTable());
         app.put("limits", limits);
 
         List<Map<String, Object>> commands = new ArrayList<>();
