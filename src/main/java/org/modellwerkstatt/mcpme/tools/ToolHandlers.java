@@ -67,7 +67,7 @@ public class ToolHandlers {
     /** Die Argumente, die sagen, worauf ein Aufruf zielt, mit Leerzeichen davor; Feldwerte gehören nicht dazu. */
     private static String target(Map<String, Object> arguments) {
         StringBuilder target = new StringBuilder();
-        for (String name : List.of("appinstance", "handle", "entry", "label", "command", "action", "table", "field")) {
+        for (String name : List.of("appinstance", "handle", "entry", "label", "action", "table", "field")) {
             Object value = arguments == null ? null : arguments.get(name);
             if (value != null) {
                 target.append(' ').append(value);
@@ -164,32 +164,28 @@ public class ToolHandlers {
 
     private static AppInstance.Outcome describeCommand(AppInstance instance, Map<String, Object> args) {
         String entry = (String) args.get("entry");
-        String command = (String) args.get("command");
-        if (entry != null) {
-            return instance.describeEntry((String) args.get("handle"), entry);
+        if (entry == null) {
+            throw new AppInstance.Refusal("Name the entry to describe: 'entry', with 'handle' for an entry of a page.");
         }
-        if (command == null) {
-            throw new AppInstance.Refusal("Name the command: 'entry' (with 'handle' for an entry of a page) or "
-                    + "'command', the fully qualified name.");
-        }
-        return instance.describeCommand(command);
+        return instance.describeEntry((String) args.get("handle"), entry);
     }
 
     @SuppressWarnings("unchecked")
     private static AppInstance.Outcome startCommand(AppInstance instance, Map<String, Object> args) {
         String entry = (String) args.get("entry");
         String label = (String) args.get("label");
-        String command = (String) args.get("command");
+        if (entry == null && label == null) {
+            throw new AppInstance.Refusal("Name what to start: 'entry' or 'label'.");
+        }
         if (args.get("params") != null) {
-            if (command == null) {
-                throw new AppInstance.Refusal("A direct start with 'params' needs 'command', the fully qualified name.");
+            if (args.get("handle") != null || args.get("table") != null || args.get("rows") != null) {
+                throw new AppInstance.Refusal("'params' only goes with an entry of the start page: leave out "
+                        + "'handle', 'table' and 'rows'. An entry of a page takes its arguments from the row "
+                        + "selection.");
             }
-            return instance.startDirect(command, (List<Object>) args.get("params"));
+            return instance.startWithParams(entry, label, (List<Object>) args.get("params"));
         }
-        if (entry == null && label == null && command == null) {
-            throw new AppInstance.Refusal("Name what to start: 'entry', 'label' or 'command'.");
-        }
-        return instance.startFromContext((String) args.get("handle"), entry, label, command, (String) args.get("table"),
+        return instance.startFromContext((String) args.get("handle"), entry, label, (String) args.get("table"),
                 args.get("rows") == null ? null : positions(args.get("rows")));
     }
 

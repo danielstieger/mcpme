@@ -32,8 +32,8 @@ Ten tools, the same for every application:
 | Tool | Purpose |
 | --- | --- |
 | `get_overview` | Commands that can be started now, and the commands already open |
-| `describe_command` | Fully qualified name, parameters and documentation of a command, named by an entry or by that name |
-| `start_command` | Start a command from an entry, or directly with parameter values |
+| `describe_command` | Parameters and documentation of the command behind an entry |
+| `start_command` | Start a command from an entry; an entry of the start page also with your own parameter values |
 | `get_state` | Page, messages, forms, tables, commands and conclusion actions of an open command |
 | `get_rows` | Rows of a table by range or text search |
 | `get_image` | The picture of an image field, as image content the model can look at |

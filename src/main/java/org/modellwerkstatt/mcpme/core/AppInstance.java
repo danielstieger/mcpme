@@ -238,12 +238,12 @@ public class AppInstance {
     // ---- Werkzeuge: Commands starten -------------------------------------------------------------
 
     /**
-     * Startet einen Command aus dem Kontext: Der Eintrag wird über Kennung, Beschriftung oder FQ-Namen
-     * gesucht, mit Handle unter dem, was die Seite dieses offenen Commands anbietet, ohne Handle unter
-     * dem, was die Startseite anbietet. Die Parameter ergänzt die Runtime aus der Selektion
-     * beziehungsweise aus dem Modell.
+     * Startet einen Command aus dem Kontext: Der Eintrag wird über Kennung oder Beschriftung gesucht,
+     * mit Handle unter dem, was die Seite dieses offenen Commands anbietet, ohne Handle unter dem, was
+     * die Startseite anbietet. Die Parameter ergänzt die Runtime aus der Selektion beziehungsweise aus
+     * dem Modell.
      */
-    public synchronized Outcome startFromContext(String handle, String entryId, String label, String commandFqName,
+    public synchronized Outcome startFromContext(String handle, String entryId, String label,
                                                  String tableId, List<Integer> rows) {
         touch();
         if (handle == null && (tableId != null || rows != null)) {
@@ -259,7 +259,7 @@ public class AppInstance {
             select(new PageView(from), tableId, rows);
             runPendingDialogs(false);
         }
-        Entry entry = findEntry(from, entryId, label, commandFqName);
+        Entry entry = findEntry(from, entryId, label);
 
         boolean fromStartPage = from == null;
         if (fromStartPage && mainWindow.getOpenCommandUis().size() >= factory.getMaxOpenCommands()) {
@@ -303,15 +303,9 @@ public class AppInstance {
                 + "Nothing was started. Call start_command again with 'table' and 'rows' to name the rows you mean.");
     }
 
-    /** Die Beschreibung eines Commands aus seinem Command-Modul: Parameter, user doc, tec doc. */
-    public synchronized Outcome describeCommand(String commandFqName) {
-        touch();
-        return new Outcome(description(commandFqName.trim()), false);
-    }
-
     /**
-     * Die Beschreibung des Commands hinter einem Eintrag. Die Einträge nennen den FQ-Namen nicht; hier
-     * erfährt ihn der Agent, zusammen mit der Beschreibung.
+     * Die Beschreibung des Commands hinter einem Eintrag aus seinem Command-Modul: Parameter, user doc,
+     * tec doc. Den FQ-Namen des Commands erfährt der Agent nicht.
      *
      * @param handle der offene Command, dessen Seite den Eintrag anbietet, oder null für die Startseite
      */
@@ -338,21 +332,14 @@ public class AppInstance {
 
     private Map<String, Object> description(String commandFqName) {
         String description = descriptionOf(commandFqName);
-        if (description == null) {
-            throw new Refusal("Unknown command '" + commandFqName + "'. " + FQ_NAME_HINT);
-        }
         Map<String, Object> result = new LinkedHashMap<>();
-        result.put("command", commandFqName);
-        if (description.isBlank()) {
+        if (description == null || description.isBlank()) {
             result.put("note", "The application provides no description for this command.");
         } else {
             result.put("description", description.strip());
         }
         return result;
     }
-
-    private static final String FQ_NAME_HINT = "Use the fully qualified name; describe_command returns it for an "
-            + "entry of the start page or of a page.";
 
     /** Der Beschreibungstext, leer, wenn das Modul keinen liefert, oder null bei unbekanntem Command. */
     private String descriptionOf(String commandFqName) {
@@ -376,19 +363,24 @@ public class AppInstance {
     }
 
     /**
-     * Startet einen Command direkt mit seiner vollständigen Parameterliste. Der Server reicht die Liste
-     * unverändert weiter; ob die Person den Command so starten darf, entscheidet die Runtime.
+     * Startet den Command eines Eintrags der Startseite mit einer eigenen, vollständigen Parameterliste
+     * an Stelle der Parameter, die der Eintrag vorsieht. Der Server reicht die Liste unverändert weiter;
+     * ob die Person den Command so starten darf, entscheidet die Runtime.
      */
-    public synchronized Outcome startDirect(String commandFqName, List<Object> params) {
+    public synchronized Outcome startWithParams(String entryId, String label, List<Object> params) {
         touch();
-        if (blockingUi() != null) {
-            throw new Refusal(mustCompleteFirst(blockingUi()) + " Nothing else can be started until then.");
-        }
+        Entry entry = findEntry(null, entryId, label);
+        String name = "'" + entry.label() + "' (" + entry.id + ")";
         if (mainWindow.getOpenCommandUis().size() >= factory.getMaxOpenCommands()) {
             throw new Refusal("There are already " + mainWindow.getOpenCommandUis().size()
                     + " open commands, which is the limit. Complete or cancel one first: " + openCommands());
         }
+        if (entry.isCompound()) {
+            throw new Refusal(name + " runs its command within another one and takes no parameter list. "
+                    + "Start it without 'params'.");
+        }
 
+        String commandFqName = entry.command();
         IOFXCmdModule module;
         boolean ownSession;
         try {
@@ -396,11 +388,11 @@ public class AppInstance {
             ownSession = module.isCommandType(commandFqName, IOFXCommand.OFXCmdTyp.SEARCH_CMD,
                     IOFXCommand.OFXCmdTyp.GRAPH_OWNER_CMD, IOFXCommand.OFXCmdTyp.GRAPH_OWNER_CMD_MODAL);
         } catch (RuntimeException e) {
-            throw new Refusal("Unknown command '" + commandFqName + "'. " + FQ_NAME_HINT);
+            throw new Refusal(name + " cannot be started with a parameter list. Start it without 'params'.");
         }
         if (!ownSession) {
-            throw new Refusal("'" + commandFqName + "' works on the data of the command it is started from "
-                    + "and cannot be started directly. Start it from the page that offers it.");
+            throw new Refusal(name + " works on the data of the command it is started from and takes no "
+                    + "parameter list. Start it without 'params'.");
         }
 
         Object[] args = new Object[params.size()];
@@ -413,7 +405,7 @@ public class AppInstance {
         // Die Runtime kennt die Parameter eines Commands nicht als Beschreibung. Eine unpassende Liste zeigt
         // sich als falscher Typ oder, bei falscher Länge oder fehlendem Wert, als "nicht ausführbar" - genau
         // wie eine fehlende Berechtigung. Der Server kann die Fälle nicht unterscheiden.
-        String mismatch = "'" + commandFqName + "' cannot be started with the parameter list " + params + ". Either the "
+        String mismatch = name + " cannot be started with the parameter list " + params + ". Either the "
                 + "list does not match the declared parameters (length, order, type, or null where a value is "
                 + "needed), or the person's permissions or the state of the data do not allow it. "
                 + "Call describe_command for the full description."
@@ -431,12 +423,15 @@ public class AppInstance {
 
         Before before = new Before();
         mainWindow.takeFocusedTab();
-        application.receiveAndProcess(new BasisCmdStart(commandFqName, args));
-        return outcomeAfterStart(null, before, commandFqName, commandFqName);
+        // Derselbe Start wie über den Eintrag, nur mit dieser Liste an Stelle seiner Parameter.
+        BasisCmdStart start = entry.action.configCompoundOuterCmdStartOrJustBasisCmdStart(args);
+        start.setLabelText(entry.label());
+        application.receiveAndProcess(start);
+        return outcomeAfterStart(null, before, entry.label(), commandFqName);
     }
 
     /**
-     * @param what          wie der Agent das Gestartete genannt bekommt: Beschriftung oder FQ-Name
+     * @param what          wie der Agent das Gestartete genannt bekommt: die Beschriftung
      * @param commandFqName der Command, den der Start meint
      */
     private Outcome outcomeAfterStart(McpCommandUi from, Before before, String what, String commandFqName) {
@@ -1008,7 +1003,7 @@ public class AppInstance {
     /**
      * @param from der offene Command, dessen Seite den Eintrag anbietet, oder null für die Startseite
      */
-    private Entry findEntry(McpCommandUi from, String entryId, String label, String commandFqName) {
+    private Entry findEntry(McpCommandUi from, String entryId, String label) {
         if (from == null && blockingUi() != null) {
             throw new Refusal(mustCompleteFirst(blockingUi()) + " Nothing can be started from the start page until then.");
         }
@@ -1034,13 +1029,11 @@ public class AppInstance {
 
         List<Entry> matches = new ArrayList<>();
         for (Entry entry : available) {
-            boolean labelMatches = label == null || entry.label().equalsIgnoreCase(label.trim());
-            boolean commandMatches = commandFqName == null || entry.command().equals(commandFqName.trim());
-            if (labelMatches && commandMatches) {
+            if (entry.label().equalsIgnoreCase(label.trim())) {
                 matches.add(entry);
             }
         }
-        String wanted = label != null ? "'" + label + "'" : "'" + commandFqName + "'";
+        String wanted = "'" + label + "'";
         if (matches.isEmpty()) {
             throw new Refusal(where + " offers nothing named " + wanted + " right now. " + hint);
         }
@@ -1051,7 +1044,7 @@ public class AppInstance {
                         + (entry.group == null ? "" : ", " + entry.group) + ")");
             }
             throw new Refusal(wanted + " matches " + matches.size() + " entries: " + String.join("; ", candidates)
-                    + ". They start the same command with different parameters; name the entry.");
+                    + ". Name the one you mean by 'entry'.");
         }
         return matches.get(0);
     }

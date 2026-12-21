@@ -62,60 +62,51 @@ public final class ToolCatalog {
                         List.of())));
 
         tools.add(tool(DESCRIBE_COMMAND, "Describe command",
-                "Returns the description of a command: its fully qualified name, its parameters in "
-                        + "declaration order, the user documentation and the technical documentation. Name "
-                        + "the command by an entry that get_overview or a page offers ('entry', with 'handle' "
-                        + "for an entry of a page) or by its fully qualified name ('command'). Entries do not "
-                        + "show the fully qualified name; this tool returns it. Use it before starting a "
-                        + "command directly with parameter values.",
+                "Returns the description of the command behind an entry that get_overview or a page "
+                        + "offers: its parameters in declaration order, the user documentation and the "
+                        + "technical documentation. Use it before starting an entry of the start page with "
+                        + "your own parameter values.",
                 readOnly(),
                 schema(props(
                         "entry", string("Identifier of the entry, for example 'menu-2' or 'page-1'."),
                         "handle", string("Handle of the open command whose page offers the entry. Leave it "
                                 + "out for an entry of the start page."),
-                        "command", string("Fully qualified name of the command, instead of 'entry'."),
                         "appinstance", string(APPINSTANCE)),
-                        List.of())));
+                        List.of("entry"))));
 
         tools.add(tool(START_COMMAND, "Start command",
                 "Starts a command. A command that opens a page gets a handle; the result is its state. "
+                        + "A command can also run and be completed at once, without opening a page; the "
+                        + "result then shows the command it was started from. "
                         + "A command runs only once with the same parameters: if it is already open, it is "
                         + "not started again, and the result names its handle and returns its state. "
                         + "From the start page: name an entry that get_overview offers. "
                         + "From an open command: give its 'handle' and name an entry that its page offers. "
-                        + "An entry is named by 'entry' (its identifier, always unambiguous), by 'label' or by "
-                        + "'command' (the fully qualified name of its command, as describe_command returns it); "
-                        + "label and command only work if they match exactly one entry. The command "
+                        + "An entry is named by 'entry' (its identifier, always unambiguous) or by 'label', "
+                        + "which only works if it matches exactly one entry. The command "
                         + "takes its arguments from the entry and from the current row selection. Give 'entry' "
                         + "together with 'label' to make sure the entry is still the one you mean. "
                         + "The application can change a selection at any time: it selects the first row when "
                         + "a table loads, and any command may select other rows. A table then shows "
                         + "'selectionBy': 'application'. An entry that would run on rows you did not select "
                         + "yourself is refused; give 'table' and 'rows' with the call to name the rows. "
-                        + "Some entries complete commands by themselves, without asking. An entry with "
-                        + "'runsWithoutPage' shows no page: its command runs and is completed at once with "
-                        + "the conclusion action named in 'autoConclusion'. An entry with 'within' runs its "
-                        + "command inside the command named there, which is opened for it and completed "
-                        + "afterwards with the one named in 'withinAutoConclusion'. If such a conclusion "
-                        + "action saves, starting the entry saves, and there is no step to look first or to "
-                        + "cancel; the names are those of the application's model. 'cancel' instead of a "
-                        + "name means that command is cancelled and what it changed is discarded. "
                         + "An entry with 'perRow' runs its command once for each selected row when two or "
                         + "more rows are selected, one run after the other; 'runs' is the number of runs a "
                         + "start would make now. Every run is on its own: there is no common transaction, "
                         + "and what earlier runs saved stays saved. 'afterCancelledRun' says whether the "
                         + "remaining rows still run after a run was cancelled, by a problem or by you "
-                        + "('continue'), or not ('stop'); 'withoutPage' that the runs show no page. "
-                        + "Directly: give 'command' together with 'params', the complete parameter list in "
-                        + "declaration order, and no 'handle'.",
+                        + "('continue'), or not ('stop'). "
+                        + "With your own values: name an entry of the start page and give 'params', the "
+                        + "complete parameter list of its command in declaration order, as describe_command "
+                        + "shows it. The list replaces the arguments of the entry.",
                 changing(false),
                 schema(props(
                         "handle", string("Handle of the open command whose page offers the entry. Leave it "
-                                + "out for an entry of the start page and for a direct start."),
+                                + "out for an entry of the start page."),
                         "entry", string("Identifier of the entry, for example 'start-1', 'menu-2' or 'page-1'."),
                         "label", string("Label of the entry."),
-                        "command", string("Fully qualified name of the command."),
-                        "params", array("Complete parameter list for a direct start, in declaration order. "
+                        "params", array("Complete parameter list for an entry of the start page, in "
+                                + "declaration order, in place of the entry's own arguments. "
                                 + "Allowed values: integers, strings and null.",
                                 Map.of("type", List.of("integer", "string", "null"))),
                         "table", string("Table of the open command whose rows are selected before the command "
@@ -139,7 +130,7 @@ public final class ToolCatalog {
                         + "gone, and all other rows are as you last got them. What a result neither "
                         + "shows nor lists under 'unchanged' is no longer on the page. Call get_state "
                         + "whenever you do not have the unchanged parts any more, or have never seen them "
-                        + "because another agent on the same connection got them. "
+                        + "because another agent in the same appinstance got them."
                         + "A result describes one command and names it under 'command': the one the call "
                         + "addressed, or the one it opened. When the call closes a command that was a step "
                         + "within another command, the result describes that other command. When it closes "

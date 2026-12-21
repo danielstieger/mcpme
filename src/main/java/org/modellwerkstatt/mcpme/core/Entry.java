@@ -42,9 +42,6 @@ public final class Entry {
         return action.reevalEnabled();
     }
 
-    /** Name, unter dem die Runtime statt einer Conclusion das Abbrechen als automatischen Abschluss führt. */
-    private static final String RUNTIME_CANCEL = "OFX_USER_CANCEL";
-
     /**
      * Der Start, den die Runtime für diesen Eintrag auslösen würde: dieselbe Abfrage wie beim Start,
      * ohne Parameter. Null, wenn die Action ihn nicht liefern kann.
@@ -66,38 +63,15 @@ public final class Entry {
         return start() instanceof CompoundOuterCmdStart compound && compound.hasInnerGe() ? compound : null;
     }
 
+    /** Ob der Eintrag seinen Command innerhalb eines anderen ausführt (im Modell: compound command). */
+    public boolean isCompound() {
+        return compound() != null;
+    }
+
     /** Der Command, den der Eintrag meint: bei einem zusammengesetzten Start der innere. */
     public String command() {
         CompoundOuterCmdStart compound = compound();
         return compound == null ? action.commandFqName : compound.getInnerGeCmd();
-    }
-
-    /** Bei einem zusammengesetzten Start der äußere Command, in dem der gemeinte läuft; sonst null. */
-    public String within() {
-        return compound() == null ? null : action.commandFqName;
-    }
-
-    /**
-     * Die Conclusion, mit der die Runtime den gemeinten Command von selbst abschließt, oder null. Der
-     * Command zeigt dann keine Seite und fragt nicht nach: Speichert die Conclusion, speichert der Start.
-     */
-    public String autoConclusion() {
-        CompoundOuterCmdStart compound = compound();
-        if (compound != null) {
-            return agentName(compound.getInnerGeAutoCon());
-        }
-        BasisCmdStart start = start();
-        return start != null && start.onAutoConclusionOrNoUi() ? agentName(start.getAutoConclusion()) : null;
-    }
-
-    /** Die Conclusion, mit der die Runtime den äußeren Command abschließt, wenn der gemeinte fertig ist; sonst null. */
-    public String withinAutoConclusion() {
-        CompoundOuterCmdStart compound = compound();
-        return compound != null && compound.onAutoConclusionOrNoUi() ? agentName(compound.getAutoConclusion()) : null;
-    }
-
-    private static String agentName(String conclusion) {
-        return RUNTIME_CANCEL.equals(conclusion) ? "cancel" : conclusion;
     }
 
     /**
@@ -182,16 +156,13 @@ public final class Entry {
         }
         // Nach einem abgebrochenen Lauf: mit der nächsten Zeile weitermachen oder aufhören.
         perRow.put("afterCancelledRun", action.isMultiGoOnWhenCanceled() ? "continue" : "stop");
-        if (action.isMultiFastExecNoUi()) {
-            perRow.put("withoutPage", true);
-        }
         return perRow;
     }
 
     /**
-     * Was der Agent über den Ablauf wissen muss, bevor er startet: in welchem Command der gemeinte läuft,
-     * was die Runtime von selbst abschließt und ob der Command je ausgewählter Zeile läuft. Leer bei
-     * einem einfachen Start.
+     * Was der Agent über den Ablauf wissen muss, bevor er startet: ob der Command je ausgewählter Zeile
+     * läuft. Leer bei einem einfachen Start. Ob ein Start eine Seite öffnet, steht nicht am Eintrag: Ein
+     * Benutzer der Oberflächen sieht es vorher auch nicht, und das Ergebnis des Starts zeigt es.
      */
     public Map<String, Object> startInfo() {
         Map<String, Object> info = new LinkedHashMap<>();
@@ -199,24 +170,12 @@ public final class Entry {
         if (perRow != null) {
             info.put("perRow", perRow);
         }
-        if (autoConclusion() != null) {
-            info.put("runsWithoutPage", true);
-            info.put("autoConclusion", autoConclusion());
-        }
-        if (within() != null) {
-            // Zusammengesetzter Start: Die Beschriftung meint den inneren Command. Der äußere wird dafür
-            // geöffnet und danach von selbst wieder abgeschlossen.
-            info.put("within", within());
-            if (withinAutoConclusion() != null) {
-                info.put("withinAutoConclusion", withinAutoConclusion());
-            }
-        }
         return info;
     }
 
     /**
      * Der Eintrag für den Agenten. Den FQ-Namen des Commands nennt er nicht: Gestartet wird über die
-     * Kennung, und wer den Namen braucht, bekommt ihn von describe_command.
+     * Kennung, und ein Benutzer der Oberflächen sieht den Namen auch nicht.
      */
     public Map<String, Object> describe() {
         Map<String, Object> entry = new LinkedHashMap<>();

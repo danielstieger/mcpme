@@ -4,6 +4,7 @@ import org.modellwerkstatt.dataux.runtime.core.ICommandContainer;
 import org.modellwerkstatt.dataux.runtime.core.ISelectionController;
 import org.modellwerkstatt.dataux.runtime.core.SelectionController;
 import org.modellwerkstatt.dataux.runtime.extensions.IDlgt;
+import org.modellwerkstatt.dataux.runtime.genspecification.AbstractAction;
 import org.modellwerkstatt.dataux.runtime.genspecification.CmdAction;
 import org.modellwerkstatt.dataux.runtime.genspecification.MenuAction;
 import org.modellwerkstatt.dataux.runtime.genspecification.TableComponent;
@@ -345,13 +346,27 @@ public class PageView {
     }
 
     private void addEntries(MenuAction menu, String idPrefix, String origin) {
+        addEntries(menu, idPrefix, origin, null, new int[1]);
+    }
+
+    /**
+     * Geht durch den Baum des Menüs, wie AppInstance.collect es für die Startseite tut: Ein Eintrag aus
+     * einem Untermenü trägt dessen Beschriftung als Gruppe. Die Kennung zählt über alle Untermenüs hinweg.
+     */
+    private void addEntries(MenuAction menu, String idPrefix, String origin, String group, int[] position) {
         if (menu == null) {
             return;
         }
-        int position = 0;
-        for (CmdAction action : menu.getAllCmdActionsOfMenu()) {
-            position++;
-            entries.add(new Entry(idPrefix + "-" + position, action, origin, null));
+        for (AbstractAction item : menu.getAllItems()) {
+            if (item instanceof CmdAction action) {
+                position[0]++;
+                entries.add(new Entry(idPrefix + "-" + position[0], action, origin, group));
+            } else if (item instanceof MenuAction subMenu) {
+                String label = subMenu.labelText == null || subMenu.labelText.isEmpty() ? null : subMenu.labelText;
+                String subGroup = group == null ? label : (label == null ? group : group + " / " + label);
+                addEntries(subMenu, idPrefix, origin, subGroup, position);
+            }
+            // alles andere ist ein Trennstrich
         }
     }
 
@@ -369,7 +384,6 @@ public class PageView {
 
         Map<String, Object> command = new LinkedHashMap<>();
         command.put("handle", ui.getHandle());
-        command.put("command", String.valueOf(container));
         command.put("title", ui.getWindowTitle());
         if (container != null) {
             command.put("readOnly", container.isReadOnly());
