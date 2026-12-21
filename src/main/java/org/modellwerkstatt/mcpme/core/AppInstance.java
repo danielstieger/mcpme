@@ -35,6 +35,7 @@ import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 
 /**
  * Eine Anwendungsinstanz (für den Agenten: appinstance): eine angemeldete Person mit ihrer ApplicationMDI.
@@ -94,6 +95,12 @@ public class AppInstance {
 
     private static final class DialogResult {
         final List<Map<String, Object>> messages = new ArrayList<>();
+        /** Texte der fachlichen Probleme je Lauf einer Mehrfachausführung, nach Lauf geordnet. */
+        final Map<Integer, List<String>> runErrors = new TreeMap<>();
+        /** Texte der technischen Fehler (Exception, Guard) je Lauf; danach startet die Runtime keinen Lauf mehr. */
+        final Map<Integer, List<String>> runFailures = new TreeMap<>();
+        /** Das Ergebnis je Lauf für den Agenten, oder null ohne Mehrfachausführung. */
+        Map<String, Object> runs;
         boolean error;
         boolean questionDeclined;
     }
@@ -274,9 +281,105 @@ public class AppInstance {
             refuseInheritedSelection(new PageView(from), entry);
         }
 
-        mainWindow.takeFocusedTab();
-        entry.action.startCommand();
-        return outcomeAfterStart(from, before, entry.label(), entry.command());
+        // Mehrfachausführung: mitlesen, welcher Lauf gerade dran ist, um seine Meldungen zuzuordnen.
+        RunTracker tracker = from == null ? null : trackRuns(new PageView(from), entry);
+        McpTableForm<?> trackedTable = tracker == null ? null : new PageView(from).table(tracker.tableId());
+        try {
+            if (tracker != null) {
+                mainWindow.setRunTracker(tracker);
+                trackedTable.setSelectionListener(tracker::selectionSeen);
+            }
+            mainWindow.takeFocusedTab();
+            entry.action.startCommand();
+            return outcomeAfterStart(from, before, entry.label(), entry.command(), tracker);
+        } finally {
+            if (tracker != null) {
+                mainWindow.setRunTracker(null);
+                trackedTable.setSelectionListener(null);
+            }
+        }
+    }
+
+    /**
+     * Würde der Start den Command je ausgewählter Zeile einmal ausführen, liefert das den Zähler dafür:
+     * die Objekte der Läufe und ihre Positionen in der Tabelle, die sie zeigt. Sonst null.
+     */
+    private static RunTracker trackRuns(PageView page, Entry entry) {
+        List<Object> objects = entry.runObjects();
+        String tableId = objects == null ? null : page.tableShowing(objects);
+        if (tableId == null) {
+            return null;
+        }
+        List<Integer> positions = new ArrayList<>();
+        for (Object object : objects) {
+            positions.add(page.table(tableId).positionOf(object));
+        }
+        return new RunTracker(tableId, objects, positions);
+    }
+
+    /**
+     * Baut aus den zugeordneten Meldungen das Ergebnis je Lauf: durchgegangen, fachlich abgebrochen
+     * (Problem, etwa eine Precondition), technisch gescheitert (Exception oder Guard) oder nicht mehr an die
+     * Reihe gekommen. Hat der Server die Läufe nicht verfolgen können, bleibt es bei den Meldungen ohne
+     * Zuordnung: wenn kein Lauf zu sehen war, oder wenn weniger Läufe begonnen haben als vorgesehen, ohne
+     * dass der letzte mit einem Fehler endete.
+     */
+    private static void describeRuns(RunTracker tracker, DialogResult dialogs) {
+        int started = tracker.started();
+        boolean lastEndedWithError = started > 0
+                && (dialogs.runErrors.containsKey(started - 1) || dialogs.runFailures.containsKey(started - 1));
+        if (started < tracker.total() && !lastEndedWithError) {
+            for (Map<Integer, List<String>> byRun : List.of(dialogs.runErrors, dialogs.runFailures)) {
+                for (List<String> texts : byRun.values()) {
+                    for (String text : texts) {
+                        dialogs.messages.add(message("error", text));
+                    }
+                }
+            }
+            dialogs.error |= !dialogs.runErrors.isEmpty() || !dialogs.runFailures.isEmpty();
+            return;
+        }
+        List<Integer> ok = new ArrayList<>();
+        List<Map<String, Object>> cancelled = new ArrayList<>();
+        List<Map<String, Object>> failed = new ArrayList<>();
+        List<Integer> notRun = new ArrayList<>();
+        for (int run = 0; run < tracker.total(); run++) {
+            int position = tracker.positionOf(run);
+            List<String> texts = new ArrayList<>();
+            if (dialogs.runErrors.containsKey(run)) {
+                texts.addAll(dialogs.runErrors.get(run));
+            }
+            boolean technical = dialogs.runFailures.containsKey(run);
+            if (technical) {
+                texts.addAll(dialogs.runFailures.get(run));
+            }
+            if (run >= started) {
+                notRun.add(position);
+            } else if (texts.isEmpty()) {
+                ok.add(position);
+            } else {
+                Map<String, Object> ended = new LinkedHashMap<>();
+                ended.put("row", position);
+                ended.put("message", String.join("\n", texts));
+                (technical ? failed : cancelled).add(ended);
+            }
+        }
+        Map<String, Object> runs = new LinkedHashMap<>();
+        runs.put("total", tracker.total());
+        runs.put("table", tracker.tableId());
+        runs.put("ok", ok);
+        if (!cancelled.isEmpty()) {
+            runs.put("cancelled", cancelled);
+        }
+        if (!failed.isEmpty()) {
+            runs.put("failed", failed);
+        }
+        if (!notRun.isEmpty()) {
+            runs.put("notRun", notRun);
+        }
+        dialogs.runs = runs;
+        // Ein Fehler ist das Ergebnis, wenn kein Lauf durchging oder einer technisch gescheitert ist.
+        dialogs.error |= ok.isEmpty() || !failed.isEmpty();
     }
 
     /**
@@ -427,15 +530,20 @@ public class AppInstance {
         BasisCmdStart start = entry.action.configCompoundOuterCmdStartOrJustBasisCmdStart(args);
         start.setLabelText(entry.label());
         application.receiveAndProcess(start);
-        return outcomeAfterStart(null, before, entry.label(), commandFqName);
+        return outcomeAfterStart(null, before, entry.label(), commandFqName, null);
     }
 
     /**
      * @param what          wie der Agent das Gestartete genannt bekommt: die Beschriftung
      * @param commandFqName der Command, den der Start meint
+     * @param tracker       der Zähler einer Mehrfachausführung, oder null
      */
-    private Outcome outcomeAfterStart(McpCommandUi from, Before before, String what, String commandFqName) {
+    private Outcome outcomeAfterStart(McpCommandUi from, Before before, String what, String commandFqName,
+                                      RunTracker tracker) {
         DialogResult dialogs = runPendingDialogs(false);
+        if (tracker != null) {
+            describeRuns(tracker, dialogs);
+        }
         McpCommandUi front = mainWindow.getActiveCommandUi();
         boolean opened = front != null && !before.open.contains(front);
         McpCommandUi focused = mainWindow.takeFocusedTab();
@@ -448,7 +556,7 @@ public class AppInstance {
                     + "its state."));
             return outcome(dialogs, focused, before, true);
         }
-        if (!opened && dialogs.messages.isEmpty() && !mainWindow.hasDocuments()) {
+        if (!opened && dialogs.messages.isEmpty() && dialogs.runs == null && !mainWindow.hasDocuments()) {
             dialogs.messages.add(message("info", "'" + what + "' ran without opening a page."));
         }
         return outcome(dialogs, from, before);
@@ -788,6 +896,9 @@ public class AppInstance {
         if (!dialogs.messages.isEmpty()) {
             state.put("messages", dialogs.messages);
         }
+        if (dialogs.runs != null) {
+            state.put("runs", dialogs.runs);
+        }
         List<Map<String, Object>> documents = mainWindow.takeDocuments();
         if (!documents.isEmpty()) {
             // Was die Anwendung in diesem Aufruf zum Öffnen übergeben hat: PDF-Dokumente und Links.
@@ -1069,6 +1180,12 @@ public class AppInstance {
                 boolean confirm = true;
                 if (dialog.problems != null) {
                     for (IOFXProblem problem : dialog.problems) {
+                        if (!problem.isWarningOnly() && dialog.run >= 0) {
+                            // Ein Fehler in einem Lauf einer Mehrfachausführung: gehört zu diesem Lauf.
+                            result.runErrors.computeIfAbsent(dialog.run, run -> new ArrayList<>())
+                                    .add(problem.getSimpleUserText());
+                            continue;
+                        }
                         result.messages.add(message(problem.isWarningOnly() ? "hint" : "error", problem.getSimpleUserText()));
                         result.error |= !problem.isWarningOnly();
                     }
@@ -1078,8 +1195,14 @@ public class AppInstance {
                 } else {
                     boolean isError = dialog.type == IToolkit_MainWindow.DlgType.ERROR_SMALL
                             || dialog.type == IToolkit_MainWindow.DlgType.ERROR_LARGE;
-                    result.messages.add(message(isError ? "error" : "info", dialog.text));
-                    result.error |= isError;
+                    if (isError && dialog.run >= 0) {
+                        // Ein Fehlerdialog der Runtime (Exception, Guard) in einem Lauf: technisch gescheitert.
+                        result.runFailures.computeIfAbsent(dialog.run, run -> new ArrayList<>())
+                                .add(dialog.text == null ? "" : dialog.text);
+                    } else {
+                        result.messages.add(message(isError ? "error" : "info", dialog.text));
+                        result.error |= isError;
+                    }
                 }
                 if (dialog.callback != null) {
                     dialog.callback.run(confirm);

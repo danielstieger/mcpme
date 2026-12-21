@@ -90,6 +90,20 @@ public class PageView {
         return null;
     }
 
+    /** Die Kennung der Tabelle, die alle diese Zeilenobjekte zeigt, oder null. */
+    public String tableShowing(List<?> objects) {
+        for (TableInfo info : tables) {
+            boolean all = !objects.isEmpty();
+            for (Object object : objects) {
+                all &= info.table.positionOf(object) >= 0;
+            }
+            if (all) {
+                return info.id;
+            }
+        }
+        return null;
+    }
+
     public List<String> tableIds() {
         List<String> ids = new ArrayList<>();
         for (TableInfo info : tables) {

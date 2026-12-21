@@ -7,6 +7,7 @@ import org.modellwerkstatt.dataux.runtime.genspecification.CmdAction;
 
 import org.modellwerkstatt.objectflow.runtime.IOFXSelection;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -128,6 +129,23 @@ public final class Entry {
             }
         }
         return false;
+    }
+
+    /**
+     * Die Objekte, für die ein Start jetzt je einen Lauf auslösen würde, in der Reihenfolge der Läufe: die
+     * Auswahl, die die Runtime dafür abarbeitet. Null ohne Mehrfachausführung.
+     */
+    public List<Object> runObjects() {
+        if (!action.isMultiExec()) {
+            return null;
+        }
+        try {
+            ISelectionController controller = action.getLocalSelController();
+            IOFXSelection<?> selection = controller == null ? null : controller.getLocalSelection();
+            return selection == null || selection.size() < 2 ? null : new ArrayList<Object>(selection.getObjects());
+        } catch (RuntimeException e) {
+            return null;
+        }
     }
 
     /** Wie viele Zeilen dort ausgewählt sind, wo der Eintrag seine Parameter hernimmt. */

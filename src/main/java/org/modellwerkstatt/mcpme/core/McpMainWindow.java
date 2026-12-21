@@ -30,12 +30,16 @@ public class McpMainWindow implements IToolkit_MainWindow {
         public final String text;
         public final List<IOFXProblem> problems;
         public final IApplication.DlgRunnable callback;
+        /** Der Lauf einer Mehrfachausführung, in dem der Dialog kam, von 0 an gezählt; sonst -1. */
+        public final int run;
 
-        PendingDialog(DlgType type, String text, List<IOFXProblem> problems, IApplication.DlgRunnable callback) {
+        PendingDialog(DlgType type, String text, List<IOFXProblem> problems, IApplication.DlgRunnable callback,
+                      int run) {
             this.type = type;
             this.text = text;
             this.problems = problems;
             this.callback = callback;
+            this.run = run;
         }
     }
 
@@ -59,6 +63,8 @@ public class McpMainWindow implements IToolkit_MainWindow {
     private final String instanceTag;
 
     private final List<PendingDialog> pendingDialogs = new ArrayList<>();
+    /** Nur während einer Mehrfachausführung gesetzt: sagt, in welchem Lauf ein Dialog kommt. */
+    private RunTracker runTracker;
     private final List<String> toasts = new ArrayList<>();
     private final List<java.util.Map<String, Object>> documents = new ArrayList<>();
     private boolean closed;
@@ -157,6 +163,15 @@ public class McpMainWindow implements IToolkit_MainWindow {
 
     public boolean isClosed() {
         return closed;
+    }
+
+    /** @param tracker verfolgt die laufende Mehrfachausführung, oder null, wenn keine läuft */
+    public void setRunTracker(RunTracker tracker) {
+        this.runTracker = tracker;
+    }
+
+    private int currentRun() {
+        return runTracker == null ? -1 : runTracker.current();
     }
 
     /** Liefert die seit dem letzten Abholen angefallenen Dialoge und leert die Liste. */
@@ -270,12 +285,12 @@ public class McpMainWindow implements IToolkit_MainWindow {
     @Override
     public void showDialog(DlgType type, String text, IApplication.DlgRunnable callback) {
         // Nicht blockierend: Die Fortsetzung läuft, wenn der Aufruf der Runtime zurückgekehrt ist.
-        pendingDialogs.add(new PendingDialog(type, text, null, callback));
+        pendingDialogs.add(new PendingDialog(type, text, null, callback, currentRun()));
     }
 
     @Override
     public void showProblemsDialog(List<IOFXProblem> problems, IApplication.DlgRunnable callback) {
-        pendingDialogs.add(new PendingDialog(null, null, new ArrayList<>(problems), callback));
+        pendingDialogs.add(new PendingDialog(null, null, new ArrayList<>(problems), callback, currentRun()));
     }
 
     @Override
