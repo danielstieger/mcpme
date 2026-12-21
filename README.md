@@ -32,7 +32,7 @@ Ten tools, the same for every application:
 | Tool | Purpose |
 | --- | --- |
 | `get_overview` | Commands that can be started now, and the commands already open |
-| `describe_command` | Parameters and documentation of the command behind an entry |
+| `describe_command` | User documentation of the command behind an entry; for an entry of the start page also its parameters |
 | `start_command` | Start a command from an entry; an entry of the start page also with your own parameter values |
 | `get_state` | Page, messages, forms, tables, commands and conclusion actions of an open command |
 | `get_rows` | Rows of a table by range or text search |

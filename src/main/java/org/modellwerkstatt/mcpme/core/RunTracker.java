@@ -5,39 +5,32 @@ import java.util.List;
 
 /**
  * Verfolgt eine Mehrfachausführung: Die Runtime startet einen Command je ausgewählter Zeile einmal und
- * setzt vor jedem Lauf die Auswahl der Tabelle auf das Objekt dieses Laufs. Daran liest der Server mit,
- * welcher Lauf gerade dran ist, und ordnet ihm die Meldungen zu, die währenddessen eintreffen.
+ * meldet dem Hauptfenster jeden Lauf, bevor er beginnt (IToolkit_MainWindow.multiExecRunStarts). Damit
+ * weiß der Server, welcher Lauf gerade dran ist, und ordnet ihm die Meldungen zu, die währenddessen
+ * eintreffen.
  *
- * Setzt die Runtime die Auswahl nicht je Lauf (Mehrfachausführung ohne Oberfläche), sieht der Server keinen
- * Lauf beginnen; dann gibt es keine Zuordnung.
+ * Der Zähler hält nur Positionen, keine Objekte der Anwendung.
  */
 public final class RunTracker {
 
     private final String tableId;
-    /** Die Objekte der Läufe in der Reihenfolge, in der die Runtime sie abarbeitet. */
-    private final List<Object> objects;
-    /** Ihre Positionen in der Tabelle beim Start. */
+    /** Die Positionen der Zeilen in der Tabelle beim Start, in der Reihenfolge der Läufe. */
     private final List<Integer> positions;
     private int current = -1;
 
-    RunTracker(String tableId, List<?> objects, List<Integer> positions) {
+    RunTracker(String tableId, List<Integer> positions) {
         this.tableId = tableId;
-        this.objects = new ArrayList<>(objects);
         this.positions = new ArrayList<>(positions);
     }
 
     /**
-     * Die Tabelle meldet eine Auswahl. Ein Lauf beginnt, wenn sie genau aus dem Objekt des nächsten Laufs
-     * besteht; jede andere Auswahl, etwa eine, die der Command selbst setzt, zählt nicht.
+     * Die Runtime meldet den Beginn eines Laufs.
+     *
+     * @param run der Lauf, von 1 an gezählt
      */
-    public void selectionSeen(List<?> selected) {
-        if (selected == null || selected.size() != 1 || current + 1 >= objects.size()) {
-            return;
-        }
-        Object next = objects.get(current + 1);
-        Object seen = selected.get(0);
-        if (seen == next || (seen != null && seen.equals(next))) {
-            current++;
+    public void runStarts(int run) {
+        if (run >= 1 && run <= positions.size()) {
+            current = run - 1;
         }
     }
 
@@ -51,7 +44,7 @@ public final class RunTracker {
     }
 
     public int total() {
-        return objects.size();
+        return positions.size();
     }
 
     public int positionOf(int run) {

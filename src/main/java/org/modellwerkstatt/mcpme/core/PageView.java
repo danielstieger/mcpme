@@ -2,10 +2,10 @@ package org.modellwerkstatt.mcpme.core;
 
 import org.modellwerkstatt.dataux.runtime.core.ICommandContainer;
 import org.modellwerkstatt.dataux.runtime.core.ISelectionController;
-import org.modellwerkstatt.dataux.runtime.core.SelectionController;
 import org.modellwerkstatt.dataux.runtime.extensions.IDlgt;
 import org.modellwerkstatt.dataux.runtime.genspecification.AbstractAction;
 import org.modellwerkstatt.dataux.runtime.genspecification.CmdAction;
+import org.modellwerkstatt.dataux.runtime.genspecification.DelegateFormComponent;
 import org.modellwerkstatt.dataux.runtime.genspecification.MenuAction;
 import org.modellwerkstatt.dataux.runtime.genspecification.TableComponent;
 import org.modellwerkstatt.mcpme.ui.McpChoiceEditor;
@@ -455,6 +455,7 @@ public class PageView {
             form.put("form", info.id);
             putIfText(form, "title", info.form.isRoot() ? "" : info.form.getTitleText());
             putIfText(form, "group", info.group);
+            putMasterOfForm(form, bindingOf(info.form));
             List<Map<String, Object>> fieldList = new ArrayList<>();
             for (int i = 0; i < info.editors.size(); i++) {
                 fieldList.add(describeField(info.fieldIds.get(i), info.editors.get(i), fileInfo));
@@ -551,11 +552,11 @@ public class PageView {
         result.put("table", info.id);
         putIfText(result, "title", table.isRoot() ? "" : table.getTitleText());
         putIfText(result, "group", info.group);
-        TableInfo master = masterOf(info);
+        Binding binding = Binding.of(bindingOf(table));
+        TableInfo master = masterOf(info, binding);
         if (master != null) {
             // Die Zeilen hängen an der Auswahl in der anderen Tabelle und laden neu, wenn sie sich ändert.
             result.put("detailOf", master.id);
-            putIfText(result, "via", selectionController(info).getBoundToProperty());
         }
 
         result.put("columns", columnLabels(table, showFolded));
@@ -581,28 +582,88 @@ public class PageView {
         return result;
     }
 
-    /** Der Selection Controller der Runtime, bei dem die Tabelle angemeldet ist, oder null. */
-    private static SelectionController selectionController(TableInfo info) {
-        if (info.table.getController() instanceof TableComponent<?> component) {
-            ISelectionController controller = component.getSelectionController();
-            return controller instanceof SelectionController selectionController ? selectionController : null;
+    /**
+     * Die Bindung eines Elements, wie der Selection Controller der Runtime sie als Pfad nennt
+     * (ISelectionController.getBindingAsString): der Typ der Seite, die Properties bis zum Element, der
+     * eigene Typ, etwa Rechnung.positionen.subpositionen.SubPos. Der Pfad bleibt im Server; der Agent
+     * bekommt daraus nur 'detailOf'. Die Property, über die das Element gebunden ist, nennt der Server
+     * nicht: Sie ist ein Name aus dem Modell, und was das Element zeigt, sagt sein Titel.
+     */
+    private record Binding(String ownPath, String masterPath) {
+
+        static final Binding NONE = new Binding("", "");
+
+        static Binding of(String path) {
+            String[] segments = path == null || path.isEmpty() ? new String[0] : path.split("\\.");
+            if (segments.length < 3) {
+                // Der Controller der Seite selbst, oder keine Auskunft.
+                return NONE;
+            }
+            String ownPath = String.join(".", List.of(segments).subList(0, segments.length - 1));
+            String masterPath = String.join(".", List.of(segments).subList(0, segments.length - 2));
+            return new Binding(ownPath, masterPath);
         }
-        return null;
+
+        /** Ob das Element an einem anderen Element der Seite hängt und nicht am Objekt der Seite. */
+        boolean hasMaster() {
+            return masterPath.contains(".");
+        }
+    }
+
+    /** Der Pfad der Bindung einer Tabelle, oder leer, wenn die Runtime keinen nennt. */
+    private static String bindingOf(McpTableForm<?> table) {
+        if (table.getController() instanceof TableComponent<?> component) {
+            ISelectionController controller = component.getSelectionController();
+            String path = controller == null ? null : controller.getBindingAsString();
+            return path == null ? "" : path;
+        }
+        return "";
+    }
+
+    /** Der Pfad der Bindung eines Formulars, oder leer, wenn die Runtime keinen nennt. */
+    private static String bindingOf(McpDelegateForm<?> form) {
+        if (form.getController() instanceof DelegateFormComponent<?> component) {
+            ISelectionController controller = component.getSelectionController();
+            String path = controller == null ? null : controller.getBindingAsString();
+            return path == null ? "" : path;
+        }
+        return "";
+    }
+
+    /**
+     * Trägt ein, an welcher Tabelle der Seite ein Formular hängt. Hat es denselben Pfad wie eine Tabelle,
+     * ist es am selben Selection Controller angemeldet und zeigt deren ausgewählte Zeile. Sonst gilt die
+     * Regel der Tabellen: Es zeigt eine Property der ausgewählten Zeile.
+     */
+    private void putMasterOfForm(Map<String, Object> result, String path) {
+        if (path.isEmpty()) {
+            return;
+        }
+        for (TableInfo table : tables) {
+            if (bindingOf(table.table).equals(path)) {
+                result.put("detailOf", table.id);
+                return;
+            }
+        }
+        Binding binding = Binding.of(path);
+        TableInfo master = masterOf(null, binding);
+        if (master != null) {
+            result.put("detailOf", master.id);
+        }
     }
 
     /**
      * Die Tabelle der Seite, von deren Auswahl die Zeilen dieser Tabelle abhängen, oder null. Die Runtime
      * bindet eine Detail-Tabelle an eine Property des ausgewählten Objekts im übergeordneten Selection
-     * Controller; Master ist die Tabelle, die an diesem angemeldet ist.
+     * Controller; Master ist die Tabelle, deren Pfad dort endet, wo der Pfad dieser Tabelle ohne ihre
+     * Property endet.
      */
-    private TableInfo masterOf(TableInfo info) {
-        SelectionController own = selectionController(info);
-        SelectionController parent = own == null ? null : own.getParentController();
-        if (parent == null) {
+    private TableInfo masterOf(TableInfo info, Binding binding) {
+        if (!binding.hasMaster()) {
             return null;
         }
         for (TableInfo other : tables) {
-            if (other != info && selectionController(other) == parent) {
+            if (other != info && Binding.of(bindingOf(other.table)).ownPath.equals(binding.masterPath)) {
                 return other;
             }
         }

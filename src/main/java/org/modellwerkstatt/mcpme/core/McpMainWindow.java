@@ -174,6 +174,14 @@ public class McpMainWindow implements IToolkit_MainWindow {
         return runTracker == null ? -1 : runTracker.current();
     }
 
+    /** Die Runtime meldet den Beginn eines Laufs einer Mehrfachausführung, von 1 an gezählt. */
+    @Override
+    public void multiExecRunStarts(int run, int total) {
+        if (runTracker != null) {
+            runTracker.runStarts(run);
+        }
+    }
+
     /** Liefert die seit dem letzten Abholen angefallenen Dialoge und leert die Liste. */
     public List<PendingDialog> takePendingDialogs() {
         List<PendingDialog> result = new ArrayList<>(pendingDialogs);

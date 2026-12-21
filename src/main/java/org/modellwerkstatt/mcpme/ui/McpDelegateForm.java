@@ -1,6 +1,7 @@
 package org.modellwerkstatt.mcpme.ui;
 
 import org.modellwerkstatt.dataux.runtime.extensions.IDlgt;
+import org.modellwerkstatt.dataux.runtime.genspecification.IGenSelControlled;
 import org.modellwerkstatt.dataux.runtime.toolkit.IToolkit_DelegateForm;
 
 import java.util.ArrayList;
@@ -10,6 +11,17 @@ import java.util.List;
 public class McpDelegateForm<T> extends McpForm<T> implements IToolkit_DelegateForm<T> {
 
     private final List<IDlgt> delegates = new ArrayList<>();
+    /** Die Komponente der Runtime zu diesem Formular; über sie führt der Weg zu seiner Bindung. */
+    private IGenSelControlled<?> controller;
+
+    @Override
+    public void setFormController(IGenSelControlled crtl) {
+        this.controller = crtl;
+    }
+
+    public IGenSelControlled<?> getController() {
+        return controller;
+    }
 
     /** Die Felder in der Reihenfolge des Modells. */
     public List<McpEditor> getEditors() {

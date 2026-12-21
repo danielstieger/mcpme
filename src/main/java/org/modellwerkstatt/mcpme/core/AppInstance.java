@@ -281,14 +281,10 @@ public class AppInstance {
             refuseInheritedSelection(new PageView(from), entry);
         }
 
-        // Mehrfachausführung: mitlesen, welcher Lauf gerade dran ist, um seine Meldungen zuzuordnen.
+        // Mehrfachausführung: Die Runtime meldet dem Hauptfenster jeden Lauf; der Zähler ordnet die Meldungen zu.
         RunTracker tracker = from == null ? null : trackRuns(new PageView(from), entry);
-        McpTableForm<?> trackedTable = tracker == null ? null : new PageView(from).table(tracker.tableId());
         try {
-            if (tracker != null) {
-                mainWindow.setRunTracker(tracker);
-                trackedTable.setSelectionListener(tracker::selectionSeen);
-            }
+            mainWindow.setRunTracker(tracker);
             // Die Parameter des Starts, um danach zu fragen, ob die Runtime statt zu starten einen laufenden
             // Command nach vorn geholt hat. Sie sind Objekte der Anwendung und leben nur in diesem Aufruf.
             Object[] startParams = tracker == null ? entry.startParams() : null;
@@ -296,16 +292,13 @@ public class AppInstance {
             entry.action.startCommand();
             return outcomeAfterStart(from, before, entry.label(), entry.action.commandFqName, startParams, tracker);
         } finally {
-            if (tracker != null) {
-                mainWindow.setRunTracker(null);
-                trackedTable.setSelectionListener(null);
-            }
+            mainWindow.setRunTracker(null);
         }
     }
 
     /**
      * Würde der Start den Command je ausgewählter Zeile einmal ausführen, liefert das den Zähler dafür:
-     * die Objekte der Läufe und ihre Positionen in der Tabelle, die sie zeigt. Sonst null.
+     * die Positionen der Zeilen in der Tabelle, die sie zeigt, in der Reihenfolge der Läufe. Sonst null.
      */
     private static RunTracker trackRuns(PageView page, Entry entry) {
         List<Object> objects = entry.runObjects();
@@ -317,7 +310,7 @@ public class AppInstance {
         for (Object object : objects) {
             positions.add(page.table(tableId).positionOf(object));
         }
-        return new RunTracker(tableId, objects, positions);
+        return new RunTracker(tableId, positions);
     }
 
     /**
@@ -410,8 +403,8 @@ public class AppInstance {
     }
 
     /**
-     * Die Beschreibung des Commands hinter einem Eintrag aus seinem Command-Modul: Parameter, user doc,
-     * tec doc. Den FQ-Namen des Commands erfährt der Agent nicht.
+     * Die Beschreibung des Commands hinter einem Eintrag aus seinem Command-Modul, auf das gekürzt, was
+     * der Agent nutzen kann (siehe documentation). Den FQ-Namen des Commands erfährt der Agent nicht.
      *
      * @param handle der offene Command, dessen Seite den Eintrag anbietet, oder null für die Startseite
      */
@@ -424,7 +417,7 @@ public class AppInstance {
                 Map<String, Object> result = new LinkedHashMap<>();
                 result.put("entry", entry.id);
                 result.put("label", entry.label());
-                result.putAll(description(entry.command()));
+                result.putAll(documentation(entry, from == null));
                 result.putAll(entry.startInfo());
                 return new Outcome(result, false);
             }
@@ -436,13 +429,54 @@ public class AppInstance {
                 : "Call get_state for its entries. An entry of the start page is described without 'handle'."));
     }
 
-    private Map<String, Object> description(String commandFqName) {
-        String description = descriptionOf(commandFqName);
+    private static final String PARAMETERS = "Parameter:";
+    private static final String USER_DOC = "User doc:";
+    private static final String TEC_DOC = "Tec doc:";
+
+    /**
+     * Was der Agent von der Beschreibung eines Commands nutzen kann. Das 'user doc' immer. Parameter und
+     * 'tec doc' nur für einen Eintrag der Startseite, der sich mit eigenen Werten starten lässt: Nur
+     * dafür braucht der Agent die Liste. Ein Eintrag einer Seite nimmt seine Parameter aus der Auswahl;
+     * dort stünden nur Ausdrücke aus dem Modell.
+     */
+    private Map<String, Object> documentation(Entry entry, boolean fromStartPage) {
+        Map<String, String> sections = sections(descriptionOf(entry.command()));
         Map<String, Object> result = new LinkedHashMap<>();
-        if (description == null || description.isBlank()) {
-            result.put("note", "The application provides no description for this command.");
-        } else {
-            result.put("description", description.strip());
+        boolean takesParams = fromStartPage && !entry.isCompound();
+        String parameters = sections.getOrDefault(PARAMETERS, "");
+        if (takesParams && !parameters.isEmpty() && !parameters.equals("<none>")) {
+            result.put("parameters", parameters);
+        }
+        if (!sections.getOrDefault(USER_DOC, "").isEmpty()) {
+            result.put("userDoc", sections.get(USER_DOC));
+        }
+        if (takesParams && !sections.getOrDefault(TEC_DOC, "").isEmpty()) {
+            result.put("tecDoc", sections.get(TEC_DOC));
+        }
+        if (result.isEmpty()) {
+            result.put("note", "The application provides no documentation for this command.");
+        }
+        return result;
+    }
+
+    /**
+     * Zerlegt den Beschreibungstext des Command-Moduls in seine Teile. Jeder beginnt mit seiner
+     * Überschrift in einer eigenen Zeile: 'Parameter:', 'User doc:', 'Tec doc:'.
+     */
+    private static Map<String, String> sections(String description) {
+        Map<String, StringBuilder> texts = new LinkedHashMap<>();
+        StringBuilder current = null;
+        for (String line : (description == null ? "" : description).split("\\r?\\n")) {
+            String heading = line.strip();
+            if (heading.equals(PARAMETERS) || heading.equals(USER_DOC) || heading.equals(TEC_DOC)) {
+                current = texts.computeIfAbsent(heading, key -> new StringBuilder());
+            } else if (current != null) {
+                current.append(line.stripTrailing()).append('\n');
+            }
+        }
+        Map<String, String> result = new LinkedHashMap<>();
+        for (Map.Entry<String, StringBuilder> text : texts.entrySet()) {
+            result.put(text.getKey(), text.getValue().toString().strip());
         }
         return result;
     }

@@ -1,7 +1,5 @@
 package org.modellwerkstatt.mcpme.core;
 
-import org.modellwerkstatt.dataux.runtime.core.BasisCmdStart;
-import org.modellwerkstatt.dataux.runtime.core.CompoundOuterCmdStart;
 import org.modellwerkstatt.dataux.runtime.core.ISelectionController;
 import org.modellwerkstatt.dataux.runtime.genspecification.CmdAction;
 
@@ -24,8 +22,8 @@ public final class Entry {
     public final CmdAction action;
     public final String origin;
     public final String group;
-    private BasisCmdStart start;
-    private boolean startAsked;
+    private String innerCommand;
+    private boolean innerCommandAsked;
 
     Entry(String id, CmdAction action, String origin, String group) {
         this.id = id;
@@ -44,35 +42,30 @@ public final class Entry {
     }
 
     /**
-     * Der Start, den die Runtime für diesen Eintrag auslösen würde: dieselbe Abfrage wie beim Start,
-     * ohne Parameter. Null, wenn die Action ihn nicht liefern kann.
+     * Der innere Command eines zusammengesetzten Starts (im Modell: compound command), oder null. Die
+     * Runtime nennt ihn am Eintrag; mcpme braucht den Namen nur, um die Beschreibung nachzuschlagen.
      */
-    private BasisCmdStart start() {
-        if (!startAsked) {
-            startAsked = true;
+    private String innerCommand() {
+        if (!innerCommandAsked) {
+            innerCommandAsked = true;
             try {
-                start = action.configCompoundOuterCmdStartOrJustBasisCmdStart(null);
+                innerCommand = action.getInnerGeCmdOrNull();
             } catch (RuntimeException e) {
                 // ohne Auskunft gilt der Eintrag als einfacher Start
             }
         }
-        return start;
+        return innerCommand;
     }
 
-    /** Der zusammengesetzte Start mit innerem Command hinter diesem Eintrag, oder null. */
-    private CompoundOuterCmdStart compound() {
-        return start() instanceof CompoundOuterCmdStart compound && compound.hasInnerGe() ? compound : null;
-    }
-
-    /** Ob der Eintrag seinen Command innerhalb eines anderen ausführt (im Modell: compound command). */
+    /** Ob der Eintrag seinen Command innerhalb eines anderen ausführt. */
     public boolean isCompound() {
-        return compound() != null;
+        return innerCommand() != null;
     }
 
     /** Der Command, den der Eintrag meint: bei einem zusammengesetzten Start der innere. */
     public String command() {
-        CompoundOuterCmdStart compound = compound();
-        return compound == null ? action.commandFqName : compound.getInnerGeCmd();
+        String inner = innerCommand();
+        return inner == null ? action.commandFqName : inner;
     }
 
     /**

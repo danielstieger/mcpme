@@ -10,7 +10,6 @@ import org.modellwerkstatt.objectflow.runtime.Selection;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.function.Consumer;
 
 /**
  * Eine Tabelle: Spalten, die geladenen Zeilenobjekte und die Auswahl. Der Agent sieht je Zelle den
@@ -39,8 +38,6 @@ public class McpTableForm<T> extends McpForm<T> implements IToolkit_TableForm<T>
     private List<T> selected = new ArrayList<>();
     /** Die Zeilenobjekte, die der Agent zuletzt selbst ausgewählt hat; null, solange er hier nichts ausgewählt hat. */
     private List<T> agentSelected;
-    /** Erfährt jede Auswahl, die die Runtime meldet; nur während einer Mehrfachausführung gesetzt. */
-    private Consumer<List<?>> selectionListener;
     private MenuAction menu;
     private IGenSelControlled<T> controller;
     private Class<?> rowClass;
@@ -94,10 +91,6 @@ public class McpTableForm<T> extends McpForm<T> implements IToolkit_TableForm<T>
         return -1;
     }
 
-    /** @param listener erfährt jede Auswahl, die die Runtime meldet, oder null, um das zu beenden */
-    public void setSelectionListener(Consumer<List<?>> listener) {
-        this.selectionListener = listener;
-    }
 
     /** Positionen der ausgewählten Zeilen, aufsteigend. */
     public List<Integer> selectedPositions() {
@@ -188,17 +181,11 @@ public class McpTableForm<T> extends McpForm<T> implements IToolkit_TableForm<T>
     public void loadList(List<T> objects, IOFXSelection<T> selection) {
         this.rows = objects == null ? new ArrayList<>() : new ArrayList<>(objects);
         this.selected = selection == null ? new ArrayList<>() : new ArrayList<>(selection.getObjects());
-        if (selectionListener != null) {
-            selectionListener.accept(selected);
-        }
     }
 
     @Override
     public boolean selectionChanged(IOFXSelection<T> selection) {
         this.selected = selection == null ? new ArrayList<>() : new ArrayList<>(selection.getObjects());
-        if (selectionListener != null) {
-            selectionListener.accept(selected);
-        }
         return true;
     }
 

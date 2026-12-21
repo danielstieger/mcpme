@@ -62,10 +62,12 @@ public final class ToolCatalog {
                         List.of())));
 
         tools.add(tool(DESCRIBE_COMMAND, "Describe command",
-                "Returns the description of the command behind an entry that get_overview or a page "
-                        + "offers: its parameters in declaration order, the user documentation and the "
-                        + "technical documentation. Use it before starting an entry of the start page with "
-                        + "your own parameter values.",
+                "Returns what the application documents for the command behind an entry that "
+                        + "get_overview or a page offers: 'userDoc', the user documentation. For an entry of "
+                        + "the start page that can be started with your own parameter values also "
+                        + "'parameters', its parameters in declaration order, and 'tecDoc', the technical "
+                        + "documentation; use it before such a start. A command without documentation "
+                        + "returns a note.",
                 readOnly(),
                 schema(props(
                         "entry", string("Identifier of the entry, for example 'menu-2' or 'page-1'."),
@@ -200,8 +202,8 @@ public final class ToolCatalog {
                         + "'application' has a selection you did not make; setting it makes it yours. "
                         + "Dependent tables and forms reload "
                         + "for the new selection, and the commands the page offers become startable or not "
-                        + "accordingly. A table with 'detailOf' shows the details of the row selected in the "
-                        + "table named there ('via' is the property of that row it lists) and reloads when "
+                        + "accordingly. A table or form with 'detailOf' shows the row selected in the table "
+                        + "named there, or details of it, and reloads when "
                         + "that selection changes. With two or more rows selected, an entry marked 'perRow' runs once "
                         + "per row (see start_command).",
                 changing(false),
