@@ -132,6 +132,18 @@ public final class Entry {
     }
 
     /**
+     * Die Parameter, mit denen ein Start jetzt liefe: dieselbe Rechnung wie in CmdAction.startCommand().
+     * Null, wenn sie sich nicht bilden lassen. Der Aufrufer hält sie nicht über seinen Aufruf hinaus.
+     */
+    public Object[] startParams() {
+        try {
+            return action.calculateParams();
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    /**
      * Die Objekte, für die ein Start jetzt je einen Lauf auslösen würde, in der Reihenfolge der Läufe: die
      * Auswahl, die die Runtime dafür abarbeitet. Null ohne Mehrfachausführung.
      */

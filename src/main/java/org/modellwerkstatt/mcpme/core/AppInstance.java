@@ -289,9 +289,12 @@ public class AppInstance {
                 mainWindow.setRunTracker(tracker);
                 trackedTable.setSelectionListener(tracker::selectionSeen);
             }
+            // Die Parameter des Starts, um danach zu fragen, ob die Runtime statt zu starten einen laufenden
+            // Command nach vorn geholt hat. Sie sind Objekte der Anwendung und leben nur in diesem Aufruf.
+            Object[] startParams = tracker == null ? entry.startParams() : null;
             mainWindow.takeFocusedTab();
             entry.action.startCommand();
-            return outcomeAfterStart(from, before, entry.label(), entry.command(), tracker);
+            return outcomeAfterStart(from, before, entry.label(), entry.action.commandFqName, startParams, tracker);
         } finally {
             if (tracker != null) {
                 mainWindow.setRunTracker(null);
@@ -530,16 +533,17 @@ public class AppInstance {
         BasisCmdStart start = entry.action.configCompoundOuterCmdStartOrJustBasisCmdStart(args);
         start.setLabelText(entry.label());
         application.receiveAndProcess(start);
-        return outcomeAfterStart(null, before, entry.label(), commandFqName, null);
+        return outcomeAfterStart(null, before, entry.label(), commandFqName, args, null);
     }
 
     /**
      * @param what          wie der Agent das Gestartete genannt bekommt: die Beschriftung
-     * @param commandFqName der Command, den der Start meint
+     * @param commandFqName der Command, den der Start ausgelöst hat
+     * @param startParams   seine Parameter, oder null, wenn sie nicht feststehen (Mehrfachausführung)
      * @param tracker       der Zähler einer Mehrfachausführung, oder null
      */
     private Outcome outcomeAfterStart(McpCommandUi from, Before before, String what, String commandFqName,
-                                      RunTracker tracker) {
+                                      Object[] startParams, RunTracker tracker) {
         DialogResult dialogs = runPendingDialogs(false);
         if (tracker != null) {
             describeRuns(tracker, dialogs);
@@ -548,7 +552,7 @@ public class AppInstance {
         boolean opened = front != null && !before.open.contains(front);
         McpCommandUi focused = mainWindow.takeFocusedTab();
         if (!opened && focused != null && focused != from && before.open.contains(focused)
-                && allOpen().contains(focused) && String.valueOf(focused.getContainer()).equals(commandFqName)) {
+                && allOpen().contains(focused) && isSameInstance(focused, commandFqName, startParams)) {
             // Die Runtime startet einen Command mit denselben Parametern kein zweites Mal (isSameInstanceRunningThenFocus);
             // sie holt den laufenden nach vorn. Der Agent bekommt dessen Handle und Zustand.
             dialogs.messages.add(message("info", "'" + what + "' was not started again: it is already open as '"
@@ -560,6 +564,21 @@ public class AppInstance {
             dialogs.messages.add(message("info", "'" + what + "' ran without opening a page."));
         }
         return outcome(dialogs, from, before);
+    }
+
+    /**
+     * Ob dieser offene Command der ist, den ein Start mit diesen Parametern meint. Gefragt wird mit der
+     * Methode, mit der die Runtime selbst entscheidet, ob sie ein zweites Mal startet. Die Runtime holt
+     * einen Command auch aus anderen Gründen nach vorn, etwa nach dem Schließen eines anderen.
+     */
+    private static boolean isSameInstance(McpCommandUi ui, String commandFqName, Object[] startParams) {
+        try {
+            ICommandContainer container = ui.getContainer();
+            return container != null && startParams != null
+                    && container.isSameCommandInstance(commandFqName, startParams);
+        } catch (RuntimeException e) {
+            return false;
+        }
     }
 
     // ---- Werkzeuge: in einem offenen Command arbeiten --------------------------------------------
