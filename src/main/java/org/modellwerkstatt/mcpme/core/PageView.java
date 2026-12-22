@@ -28,6 +28,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.BiFunction;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Die aktuelle Seite eines offenen Commands, wie der Agent sie sieht: Formulare mit Feldern, Tabellen,
@@ -152,7 +154,7 @@ public class PageView {
         if (continueAt != null) {
             result.put("more", "Not all rows fit; continue with from=" + continueAt + ".");
         }
-        result.put("selection", table.selectedPositions());
+        result.put("selection", rowIds(table, table.selectedPositions()));
         putSelectionBy(result, table);
         return result;
     }
@@ -531,8 +533,8 @@ public class PageView {
             putIfText(field, "hint", editor.getPrompt());
         }
 
-        boolean editable = editor.isEnabled() && editor.getKind() != McpEditor.Kind.IMAGE
-                && editor.getKind() != McpEditor.Kind.UPLOAD;
+        // Ein Upload-Feld ist editierbar, wenn es eine Datei annimmt; der Weg dorthin steht in 'upload'.
+        boolean editable = editor.isEnabled() && editor.getKind() != McpEditor.Kind.IMAGE;
         field.put("editable", editable);
         if (editor.getKind() == McpEditor.Kind.UPLOAD || editor.getKind() == McpEditor.Kind.IMAGE) {
             // Upload: Eine Datei kommt nicht über set_fields, sondern über HTTP an die Adresse, die hier steht.
@@ -575,7 +577,7 @@ public class PageView {
             }
         }
         result.put("rows", rows);
-        result.put("selection", selection);
+        result.put("selection", rowIds(table, selection));
         putSelectionBy(result, table);
         putIfText(result, "summary", table.getTableSummary());
         putIfText(result, "selectionSummary", table.getSelectionSummary());
@@ -672,9 +674,67 @@ public class PageView {
 
     private static List<Object> row(McpTableForm<?> table, int position, boolean showFolded) {
         List<Object> row = new ArrayList<>();
-        row.add(position);
+        row.add(rowId(table, position));
         row.addAll(table.cellTexts(position, showFolded));
         return row;
+    }
+
+    private static final Pattern ROW_ID = Pattern.compile("row(\\d{1,9})_([a-z0-9]{4})");
+    /** 36 hoch 4: so viele Prüfwerte gibt es. */
+    private static final int ROW_CHECKS = 36 * 36 * 36 * 36;
+
+    /**
+     * Die Kennung einer Zeile für den Agenten: ihre Position und ein Prüfwert über ihren Inhalt, etwa
+     * row5_x7k2. Die Position bleibt die Adresse; am Prüfwert erkennt der Server, ob an der Position
+     * noch die Zeile steht, die der Agent gesehen hat. Der Prüfwert rechnet sich aus allen Zellentexten,
+     * auch denen gefalteter Spalten, und braucht kein Gedächtnis im Server.
+     */
+    public static String rowId(McpTableForm<?> table, int position) {
+        int hash = String.join("\u001f", table.cellTexts(position, true)).hashCode();
+        hash ^= hash >>> 16;
+        String check = Integer.toString(Math.floorMod(hash, ROW_CHECKS), 36);
+        return "row" + position + "_" + "0000".substring(check.length()) + check;
+    }
+
+    private static List<String> rowIds(McpTableForm<?> table, List<Integer> positions) {
+        List<String> ids = new ArrayList<>();
+        for (int position : positions) {
+            ids.add(rowId(table, position));
+        }
+        return ids;
+    }
+
+    /**
+     * Die Positionen zu den Kennungen, die der Agent nennt. Lehnt ab, wenn eine Kennung nicht die Form
+     * einer Kennung hat, oder wenn an einer Position inzwischen eine andere Zeile steht oder keine mehr.
+     * Die Ablehnung nennt jede solche Zeile mit dem, was dort jetzt steht, damit der Agent nicht neu lesen muss.
+     */
+    public List<Integer> positionsOf(String tableId, List<String> rowIds) {
+        McpTableForm<?> table = table(tableId);
+        List<Integer> positions = new ArrayList<>();
+        List<String> changed = new ArrayList<>();
+        for (String rowId : rowIds) {
+            Matcher named = ROW_ID.matcher(rowId == null ? "" : rowId.trim().toLowerCase());
+            if (!named.matches()) {
+                throw new AppInstance.Refusal("'" + rowId + "' does not name a row of table '" + tableId + "'. Name a "
+                        + "row by its identifier, the first cell of the row, for example 'row5_x7k2'.");
+            }
+            int position = Integer.parseInt(named.group(1));
+            if (position >= table.getRowCount()) {
+                changed.add(named.group(0) + " is gone (the table has " + table.getRowCount() + " rows)");
+            } else if (!rowId(table, position).equals(named.group(0))) {
+                changed.add(named.group(0) + " is now " + rowId(table, position) + " '" + rowText(tableId, position) + "'");
+            }
+            positions.add(position);
+        }
+        if (!changed.isEmpty()) {
+            int shown = Math.min(changed.size(), 10);
+            throw new AppInstance.Refusal("The table '" + tableId + "' has changed since you got these rows: "
+                    + String.join("; ", changed.subList(0, shown))
+                    + (changed.size() > shown ? "; and " + (changed.size() - shown) + " more" : "")
+                    + ". Nothing was done. Name the rows you mean by their identifiers as they are now.");
+        }
+        return positions;
     }
 
     private static void putIfText(Map<String, Object> map, String key, String value) {

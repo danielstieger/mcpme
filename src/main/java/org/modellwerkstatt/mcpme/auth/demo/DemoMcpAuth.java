@@ -9,15 +9,20 @@ import org.modellwerkstatt.mcpme.auth.McpServerAddress;
 import java.io.IOException;
 
 /**
- * Keine Anmeldung: Jeder Request gilt für denselben, fest konfigurierten Benutzer der Anwendung. Wer den
- * Server erreicht, arbeitet mit dessen Rechten. Nur für Entwicklung, Tests und Vorführungen.
+ * Keine Anmeldung: Ein Request gilt für den konfigurierten Benutzer der Anwendung, oder für den, den er im
+ * Header X-Demo-User nennt. Geprüft wird der Name hier nicht; ob die Anwendung ihn annimmt, entscheidet
+ * ihr AppUI Module (isAuthenticated). Wer den Server erreicht, arbeitet mit den Rechten jedes Benutzers,
+ * den die Anwendung so annimmt. Nur für Entwicklung, Tests und Vorführungen.
  */
 public class DemoMcpAuth implements IMcpAuth {
+
+    /** Der Header, mit dem ein Request einen anderen Benutzer nennt als den konfigurierten. */
+    public static final String USER_HEADER = "X-Demo-User";
 
     private final String user;
 
     /**
-     * @param user Benutzername der Anwendung, unter dem alle Anwendungsinstanzen laufen
+     * @param user Benutzername der Anwendung für Requests, die keinen eigenen nennen
      */
     public DemoMcpAuth(String user) {
         if (user == null || user.isBlank()) {
@@ -52,11 +57,13 @@ public class DemoMcpAuth implements IMcpAuth {
 
     @Override
     public String authenticate(HttpServletRequest request, HttpServletResponse response, McpServerAddress address) {
-        return user;
+        String named = request.getHeader(USER_HEADER);
+        return named == null || named.isBlank() ? user : named.trim();
     }
 
     @Override
     public String toString() {
-        return getName() + " (NO sign-in, every appinstance runs as user '" + user + "'; for development only)";
+        return getName() + " (NO sign-in, an appinstance runs as user '" + user + "' or as the user named in the "
+                + "header " + USER_HEADER + "; for development only)";
     }
 }

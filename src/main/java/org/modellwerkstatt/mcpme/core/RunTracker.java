@@ -9,18 +9,18 @@ import java.util.List;
  * weiß der Server, welcher Lauf gerade dran ist, und ordnet ihm die Meldungen zu, die währenddessen
  * eintreffen.
  *
- * Der Zähler hält nur Positionen, keine Objekte der Anwendung.
+ * Der Zähler hält nur die Kennungen der Zeilen, keine Objekte der Anwendung.
  */
 public final class RunTracker {
 
     private final String tableId;
-    /** Die Positionen der Zeilen in der Tabelle beim Start, in der Reihenfolge der Läufe. */
-    private final List<Integer> positions;
+    /** Die Kennungen der Zeilen, wie sie beim Start waren, in der Reihenfolge der Läufe. */
+    private final List<String> rows;
     private int current = -1;
 
-    RunTracker(String tableId, List<Integer> positions) {
+    RunTracker(String tableId, List<String> rows) {
         this.tableId = tableId;
-        this.positions = new ArrayList<>(positions);
+        this.rows = new ArrayList<>(rows);
     }
 
     /**
@@ -29,7 +29,7 @@ public final class RunTracker {
      * @param run der Lauf, von 1 an gezählt
      */
     public void runStarts(int run) {
-        if (run >= 1 && run <= positions.size()) {
+        if (run >= 1 && run <= rows.size()) {
             current = run - 1;
         }
     }
@@ -44,11 +44,12 @@ public final class RunTracker {
     }
 
     public int total() {
-        return positions.size();
+        return rows.size();
     }
 
-    public int positionOf(int run) {
-        return positions.get(run);
+    /** Die Kennung der Zeile eines Laufs, wie sie beim Start war. */
+    public String rowOf(int run) {
+        return rows.get(run);
     }
 
     public String tableId() {

@@ -11,6 +11,7 @@ import org.modellwerkstatt.dataux.runtime.toolkit.IToolkit_MainWindow;
 import org.modellwerkstatt.mcpme.ui.McpCommandUi;
 import org.modellwerkstatt.objectflow.runtime.IOFXProblem;
 
+import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -59,6 +60,7 @@ public class McpMainWindow implements IToolkit_MainWindow {
     private McpCommandUi focusedByRuntime;
     private McpCommandUi promptUi;
     private boolean modalLock;
+    private static final SecureRandom RANDOM = new SecureRandom();
     private int commandCounter;
     private final String instanceTag;
 
@@ -143,12 +145,17 @@ public class McpMainWindow implements IToolkit_MainWindow {
     }
 
     /**
-     * Das Handle für den nächsten Command: Kennung der Instanz, dann der Zähler, etwa agent1-k7f-c3. Das
-     * Gröbere steht vorn. Das zufällige Stück unterscheidet es von einem c3 einer früheren Instanz gleichen Namens.
+     * Das Handle für den nächsten Command: Kennung der Instanz, der Zähler und zwei zufällige Buchstaben,
+     * etwa agent1-k7f-c3qf. Das Gröbere steht vorn. Das zufällige Stück der Instanz unterscheidet es von
+     * einem Handle einer früheren Instanz gleichen Namens. Die zwei Buchstaben am Ende machen das nächste
+     * Handle unerratbar: Ein Agent, der Start und Folgeaufruf in eine Runde legt und das Handle rät, wird
+     * abgewiesen, statt vielleicht einen anderen Command zu treffen.
      */
     public String nextCommandHandle() {
         commandCounter++;
-        return instanceTag + "-c" + commandCounter;
+        char first = (char) ('a' + RANDOM.nextInt(26));
+        char second = (char) ('a' + RANDOM.nextInt(26));
+        return instanceTag + "-c" + commandCounter + first + second;
     }
 
     public void promptOpened(McpCommandUi ui) {

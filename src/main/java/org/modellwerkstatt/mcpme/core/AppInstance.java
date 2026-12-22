@@ -251,7 +251,7 @@ public class AppInstance {
      * dem Modell.
      */
     public synchronized Outcome startFromContext(String handle, String entryId, String label,
-                                                 String tableId, List<Integer> rows) {
+                                                 String tableId, List<String> rows) {
         touch();
         if (handle == null && (tableId != null || rows != null)) {
             throw new Refusal("'table' and 'rows' select rows on the page of an open command; give 'handle' as well.");
@@ -298,7 +298,7 @@ public class AppInstance {
 
     /**
      * Würde der Start den Command je ausgewählter Zeile einmal ausführen, liefert das den Zähler dafür:
-     * die Positionen der Zeilen in der Tabelle, die sie zeigt, in der Reihenfolge der Läufe. Sonst null.
+     * die Kennungen der Zeilen in der Tabelle, die sie zeigt, in der Reihenfolge der Läufe. Sonst null.
      */
     private static RunTracker trackRuns(PageView page, Entry entry) {
         List<Object> objects = entry.runObjects();
@@ -306,11 +306,12 @@ public class AppInstance {
         if (tableId == null) {
             return null;
         }
-        List<Integer> positions = new ArrayList<>();
+        McpTableForm<?> table = page.table(tableId);
+        List<String> rows = new ArrayList<>();
         for (Object object : objects) {
-            positions.add(page.table(tableId).positionOf(object));
+            rows.add(PageView.rowId(table, table.positionOf(object)));
         }
-        return new RunTracker(tableId, positions);
+        return new RunTracker(tableId, rows);
     }
 
     /**
@@ -335,12 +336,12 @@ public class AppInstance {
             dialogs.error |= !dialogs.runErrors.isEmpty() || !dialogs.runFailures.isEmpty();
             return;
         }
-        List<Integer> ok = new ArrayList<>();
+        List<String> ok = new ArrayList<>();
         List<Map<String, Object>> cancelled = new ArrayList<>();
         List<Map<String, Object>> failed = new ArrayList<>();
-        List<Integer> notRun = new ArrayList<>();
+        List<String> notRun = new ArrayList<>();
         for (int run = 0; run < tracker.total(); run++) {
-            int position = tracker.positionOf(run);
+            String position = tracker.rowOf(run);
             List<String> texts = new ArrayList<>();
             if (dialogs.runErrors.containsKey(run)) {
                 texts.addAll(dialogs.runErrors.get(run));
@@ -395,7 +396,7 @@ public class AppInstance {
                 rows.add("…");
                 break;
             }
-            rows.add(position + " '" + page.rowText(tableId, position) + "'");
+            rows.add(PageView.rowId(page.table(tableId), position) + " '" + page.rowText(tableId, position) + "'");
         }
         throw new Refusal("'" + entry.label() + "' (" + entry.id + ") would run on the selected rows of table '"
                 + tableId + "': " + String.join(", ", rows) + ". The application selected them, not you. "
@@ -643,7 +644,7 @@ public class AppInstance {
     }
 
     /** Setzt die Auswahl in einer Tabelle; abhängige Tabellen und Formulare laden neu. */
-    public synchronized Outcome selectRows(String handle, String tableId, List<Integer> rows) {
+    public synchronized Outcome selectRows(String handle, String tableId, List<String> rows) {
         touch();
         McpCommandUi ui = address(handle);
         Before before = new Before();
@@ -651,7 +652,7 @@ public class AppInstance {
         return outcome(runPendingDialogs(false), ui, before);
     }
 
-    private void select(PageView page, String tableId, List<Integer> rows) {
+    private void select(PageView page, String tableId, List<String> rows) {
         McpTableForm<?> table = page.table(tableId);
         if (table == null) {
             throw new Refusal("The current page has no table '" + tableId + "'. Tables: " + page.tableIds());
@@ -659,13 +660,8 @@ public class AppInstance {
         if (table.isEditPreview() || table.getController() == null) {
             throw new Refusal("The table '" + tableId + "' only displays data; its rows cannot be selected.");
         }
-        for (int position : rows) {
-            if (position < 0 || position >= table.getRowCount()) {
-                throw new Refusal("The table '" + tableId + "' has no row at position " + position
-                        + "; it has " + table.getRowCount() + " rows, positions start at 0.");
-            }
-        }
-        table.pushSelectionFromAgent(rows);
+        // Die Kennung nennt die Position und prüft, dass dort noch die Zeile steht, die der Agent gesehen hat.
+        table.pushSelectionFromAgent(page.positionsOf(tableId, rows));
     }
 
     /** Löst eine Conclusion Action der aktuellen Seite eines offenen Commands aus; Feldwerte werden vorher eingetragen. */

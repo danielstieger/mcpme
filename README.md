@@ -43,9 +43,10 @@ Ten tools, the same for every application:
 | `cancel_command` | Cancel an open command |
 | `end_appinstance` | End an appinstance when the work in it is done |
 
-A started command stays open under a handle (`agent1-k7f-c1`, `agent1-k7f-c2`, …: the appinstance, a
-random part and a counter; by the random part a handle of an earlier appinstance of the same name is
-recognised and refused with an explanation).
+A started command stays open under a handle (`agent1-k7f-c1qf`, `agent1-k7f-c2xm`, …: the appinstance, a
+random part, a counter and two random letters; by the random part a handle of an earlier appinstance of
+the same name is recognised and refused with an explanation, and the two letters keep the next handle
+from being guessed).
 An appinstance is an instance of the application that runs for the signed-in person, with its own open
 commands. It does not belong to the MCP connection: it is still there after a reconnect. It ends when
 the agent calls `end_appinstance`, or by itself after `EmptyAppInstanceIdleMinutes` without a call if
@@ -63,9 +64,9 @@ A session with an order application looks like this:
 
 ```text
 start_command(label: "Search for orders")
-get_rows(table: "Order", search: "order 77")              -> position 76
-start_command(entry: "Order-1", table: "Order", rows: [76])
-start_command(label: "Edit Order Position", table: "OrderPosition", rows: [2])
+get_rows(table: "Order", search: "order 77")              -> row76_k2p9
+start_command(entry: "Order-1", table: "Order", rows: ["row76_k2p9"])
+start_command(label: "Edit Order Position", table: "OrderPosition", rows: ["row2_x7k2"])
 conclude(action: 964284453, fields: {"posValue": "42,50"})
 start_command(label: "Print Order")                        -> order78.pdf
 conclude(action: 190784468)                                -> saved
@@ -128,7 +129,7 @@ configuration of the application must contain exactly one of these elements:
 | Element | Sign-in |
 | --- | --- |
 | `org.modellwerkstatt.mcpme.auth.entraid.EntraIdMcpAuth` | Through Entra ID |
-| `org.modellwerkstatt.mcpme.auth.demo.DemoMcpAuth` | None. Every appinstance runs as the one user given as its argument. For development only. |
+| `org.modellwerkstatt.mcpme.auth.demo.DemoMcpAuth` | None. An appinstance runs as the user given as its argument, or as the user a request names in the header `X-Demo-User`; the application decides whether it accepts that name. For development only. |
 
 With `EntraIdMcpAuth`, McpME is an OAuth resource server. It checks the access token of every
 request and answers `401` with a pointer to its metadata (RFC 9728). The element takes tenant,

@@ -135,7 +135,7 @@ public class ToolHandlers {
                 case ToolCatalog.GET_IMAGE:
                     return image((String) args.get("field"), instance.image(handle, (String) args.get("field")));
                 case ToolCatalog.SELECT_ROWS:
-                    return result(instance.selectRows(handle, (String) args.get("table"), positions(args.get("rows"))));
+                    return result(instance.selectRows(handle, (String) args.get("table"), rowIds(args.get("rows"))));
                 case ToolCatalog.SET_FIELDS:
                     return result(instance.setFields(handle, map(args, "fields")));
                 case ToolCatalog.CONCLUDE:
@@ -186,7 +186,7 @@ public class ToolHandlers {
             return instance.startWithParams(entry, label, (List<Object>) args.get("params"));
         }
         return instance.startFromContext((String) args.get("handle"), entry, label, (String) args.get("table"),
-                args.get("rows") == null ? null : positions(args.get("rows")));
+                args.get("rows") == null ? null : rowIds(args.get("rows")));
     }
 
     private static Integer integer(Map<String, Object> args, String name) {
@@ -194,12 +194,13 @@ public class ToolHandlers {
         return value == null ? null : ((Number) value).intValue();
     }
 
-    private static List<Integer> positions(Object value) {
-        List<Integer> positions = new ArrayList<>();
+    /** Die Kennungen der Zeilen, wie der Agent sie nennt; geprüft werden sie an der Tabelle. */
+    private static List<String> rowIds(Object value) {
+        List<String> rowIds = new ArrayList<>();
         for (Object item : (List<?>) value) {
-            positions.add(((Number) item).intValue());
+            rowIds.add(String.valueOf(item));
         }
-        return positions;
+        return rowIds;
     }
 
     @SuppressWarnings("unchecked")

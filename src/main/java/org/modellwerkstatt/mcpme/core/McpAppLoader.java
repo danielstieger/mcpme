@@ -44,9 +44,9 @@ public class McpAppLoader {
 
     /**
      * Ein Handle, wie McpMainWindow es vergibt: Name der Anwendungsinstanz, zufälliges Stück, Zähler, etwa
-     * agent1-k7f-c1. Am zufälligen Stück erkennt der Server ein Handle einer früheren Instanz gleichen Namens.
+     * agent1-k7f-c1qf. Am zufälligen Stück erkennt der Server ein Handle einer früheren Instanz gleichen Namens.
      */
-    private static final Pattern HANDLE = Pattern.compile("((agent[1-9]\\d*)-[a-z0-9]+)-c\\d+");
+    private static final Pattern HANDLE = Pattern.compile("((agent[1-9]\\d*)-[a-z0-9]+)-c\\d+[a-z]{2}");
     private static final SecureRandom RANDOM = new SecureRandom();
 
     /**
@@ -163,7 +163,7 @@ public class McpAppLoader {
                         + describe(own) + ". " + (handle == null || handle.isBlank()
                         ? "Name the one to work in with 'appinstance'."
                         : "'" + handle.trim() + "' is not a handle of one of them; a handle begins with its "
-                        + "appinstance, for example '" + own.get(0).getHandleTag() + "-c1'."));
+                        + "appinstance, like '" + own.get(0).getHandleTag() + "-…'."));
             }
             instance = own.isEmpty() ? start(user, "agent1", harness) : own.get(0);
         } else {

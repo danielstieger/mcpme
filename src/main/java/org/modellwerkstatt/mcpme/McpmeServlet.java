@@ -28,6 +28,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import reactor.core.scheduler.Schedulers;
 
 /**
  * Einstiegspunkt des MCP-Servers im Tomcat.
@@ -302,6 +303,9 @@ public class McpmeServlet extends HttpServlet {
             if (application != null) {
                 application.stop();
             }
+            // Reactor (aus dem MCP-SDK) startet je Classloader eigene Scheduler mit Threads, die sonst nach dem
+            // Undeploy weiterlaufen und den Classloader der Webanwendung im Speicher halten.
+            Schedulers.shutdownNow();
             super.destroy();
         }
     }

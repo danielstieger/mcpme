@@ -29,7 +29,7 @@ public final class ToolCatalog {
     public static final String END_APPINSTANCE = "end_appinstance";
 
     private static final String HANDLE = "Handle of the open command, as listed under 'openCommands', for "
-            + "example 'agent1-k7f-c1'.";
+            + "example 'agent1-k7f-c1qf'.";
 
     private static final String APPINSTANCE = "Appinstance to work in, 'agent1' to 'agent6' by default. Only for a "
             + "call without 'handle', and only when you use more than one appinstance; a handle names its "
@@ -92,21 +92,9 @@ public final class ToolCatalog {
                         + "a table loads, and any command may select other rows. A table then shows "
                         + "'selectionBy': 'application'. An entry that would run on rows you did not select "
                         + "yourself is refused; give 'table' and 'rows' with the call to name the rows. "
-                        + "An entry with 'perRow' runs its command once for each selected row when two or "
-                        + "more rows are selected, one run after the other; 'runs' is the number of runs a "
-                        + "start would make now. Every run is on its own: there is no common transaction, "
-                        + "and what earlier runs saved stays saved. 'afterCancelledRun' says whether the "
-                        + "remaining rows still run after a run was cancelled, by a problem or by you "
-                        + "('continue'), or not ('stop'). The result of such a start carries 'runs': 'ok' "
-                        + "lists the rows whose run went through, 'cancelled' the rows whose run the "
-                        + "application cancelled, for example because a precondition did not hold, "
-                        + "'failed' the rows whose run ended with a technical error, each with its message, "
-                        + "and 'notRun' the rows that were not reached; rows are positions in 'table' as "
-                        + "they were at the start. After a failed run no further rows run. The result is an "
-                        + "error if no run went through or a run failed; a cancelled run alone does not make "
-                        + "it one. Do not repeat the whole call after a partial success: start again only "
-                        + "for the rows that still need it. Without 'runs' the server could not follow the "
-                        + "runs, and the messages come unassigned. "
+                        + "An entry with 'perRow' is a batch operation: with two or more rows selected, it "
+                        + "runs its command once per row. The batch is not atomic: every run saves on its "
+                        + "own, and 'runs' in the result says what happened to each row. "
                         + "With your own values: name an entry of the start page and give 'params', the "
                         + "complete parameter list of its command in declaration order, as describe_command "
                         + "shows it. The list replaces the arguments of the entry.",
@@ -122,8 +110,9 @@ public final class ToolCatalog {
                                 Map.of("type", List.of("integer", "string", "null"))),
                         "table", string("Table of the open command whose rows are selected before the command "
                                 + "starts."),
-                        "rows", array("Positions of the rows to select in 'table' before the command starts.",
-                                Map.of("type", "integer")),
+                        "rows", array("Rows to select in 'table' before the command starts, each named by its "
+                                + "identifier, the first cell of the row, for example 'row5_x7k2'.",
+                                Map.of("type", "string")),
                         "appinstance", string(APPINSTANCE)),
                         List.of())));
 
@@ -141,14 +130,15 @@ public final class ToolCatalog {
                         + "gone, and all other rows are as you last got them. What a result neither "
                         + "shows nor lists under 'unchanged' is no longer on the page. Call get_state "
                         + "whenever you do not have the unchanged parts any more, or have never seen them "
-                        + "because another agent in the same appinstance got them."
+                        + "because another agent in the same appinstance got them. "
                         + "A result describes one command and names it under 'command': the one the call "
                         + "addressed, or the one it opened. When the call closes a command that was a step "
                         + "within another command, the result describes that other command. When it closes "
                         + "any other command, the result holds only messages and the open commands. "
                         + "Every call names its command, so calls for different open commands can be sent "
                         + "together; the server runs them one after the other. "
-                        + "A table row is a list: its position first, then the cell texts in column order. "
+                        + "A table row is a list: first its identifier, 'row' with its position and a check "
+                        + "of its content, then the cell texts in column order. "
                         + "A table shows its first rows, up to 'application.limits.rowsPerTable' of "
                         + "get_overview, and its selected rows; 'rowCount' is the total, get_rows returns "
                         + "the others. 'documents' lists what the application handed over to open during "
@@ -164,7 +154,7 @@ public final class ToolCatalog {
 
         tools.add(tool(GET_ROWS, "Get rows",
                 "Returns rows of a table of an open command: a range by position, the matches of a text "
-                        + "search over the cell texts, or both. A row is a list: its position first, then the "
+                        + "search over the cell texts, or both. A row is a list: its identifier first, then the "
                         + "cell texts in column order. One call returns at most "
                         + "'application.limits.rowsPerTable' rows (see get_overview).",
                 readOnly(),
@@ -210,8 +200,9 @@ public final class ToolCatalog {
                 schema(props(
                         "handle", string(HANDLE),
                         "table", string("Identifier of the table."),
-                        "rows", array("Positions of the rows to select; an empty list clears the selection.",
-                                Map.of("type", "integer"))),
+                        "rows", array("Rows to select, each named by its identifier, the first cell of the "
+                                + "row, for example 'row5_x7k2'; an empty list clears the selection.",
+                                Map.of("type", "string"))),
                         List.of("handle", "table", "rows"))));
 
         tools.add(tool(CONCLUDE, "Conclude",
