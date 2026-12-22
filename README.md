@@ -85,19 +85,31 @@ McpME does not run without the MoWare platform. This repository contains the ser
 
 ## Build and deploy
 
-The paths to the MoWare plugin, the platform sources, the application and Tomcat are set in
-`gradle.properties`. The values in the repository are those of the development machine.
+This project builds `mcpme.war`: the server without an application and without the runtime. The WAR
+of an application is put together by an ant script of the MoWare platform,
+`mcpme/assembly/build.xml`, with one target per application (`mcpmeSimpleone`, `mcpmeFuhrpark`,
+`mcpmeFakereko`). The target names the application class, the configuration and the generated
+classes. Gradle imports that script, so applications are built from here:
 
 ```sh
-./gradlew deploy
+./gradlew deploy            # all applications
+./gradlew deployFuhrpark    # one application
 ```
 
-This packs the runtime jars into the plugin, builds one WAR containing McpME, the runtime and the
-application, and copies it to Tomcat. The MCP endpoint is then at
+This packs the runtime jars into the plugin, builds `mcpme.war` and copies it into the plugin, has
+ant build one WAR per application containing McpME, the runtime and the application, and copies it
+to Tomcat. The WAR is named `<application>##<version>.war`; the version comes from the
+`TestSetting` class of the application. The MCP endpoint is then at
 
 ```text
 http://<host>:<port>/<application>/mcp
 ```
+
+McpME holds no servlet session, so Tomcat sends every request to the newest deployed version. A
+version deployed before keeps running beside it but is no longer reached; remove it from `webapps`.
+
+The paths to the MoWare plugin, the platform sources and Tomcat are set in `gradle.properties`,
+those of the applications in the ant script. The values are those of the development machine.
 
 ## Configuration
 

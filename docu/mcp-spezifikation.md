@@ -319,7 +319,7 @@ Außer `ShowFolded` stehen die Namen der Einstellungen noch nicht fest.
 - **MCP:** das offizielle MCP-Java-SDK (`io.modelcontextprotocol.sdk`, Stand 2.2.0), nicht selbst geschrieben. Es bringt Jackson 3, Project Reactor und einen JSON-Schema-Validator mit und setzt `jakarta.servlet` voraus, also Tomcat 10 oder neuer; verwendet wird Tomcat 11. Anmeldung enthält es nicht; die prüft ein eigener Filter vor dem MCP-Endpunkt.
 - **Runtime und Basis:** wie turkuforms aus `mowarePluginHome` (Eintrag in `gradle.properties`): `org.modellwerkstatt.dataux.runtime.jar`, `…objectflow.runtime.jar`, `…manmap.runtime.jar`, dazu Spring 5.3.27 und Joda-Time aus `jars/basis`. Die Runtime ist für Java 21 übersetzt.
 - **Erst im WAR der Anwendung:** Druckbibliotheken, Datenbanktreiber, die MPS-Bibliotheken und die generierten Klassen der Anwendung.
-- **Build:** Gradle.
+- **Build:** Gradle für `mcpme.war`. Das WAR einer Anwendung baut ant in moware (`mcpme/assembly/build.xml`, Target `mcpme` in `moware.xml`); Gradle bindet das Skript ein (`./gradlew deploy`).
 
 ### Umgebung
 

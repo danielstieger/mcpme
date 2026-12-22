@@ -15,11 +15,6 @@ tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
 }
 
-// Bibliotheken, die erst das WAR einer Anwendung mitbringt (wie beim Zusammenbau einer turkuforms-Anwendung)
-configurations {
-    appLibs
-}
-
 def mowareLangs = "${mowarePluginHome}/languages/MoWareLangAndSolutions"
 def mowareBasis = "${mowarePluginHome}/jars/basis"
 def mowareRuntime = files(
@@ -27,14 +22,17 @@ def mowareRuntime = files(
         "${mowareLangs}/org.modellwerkstatt.objectflow.runtime.jar",
         "${mowareLangs}/org.modellwerkstatt.dataux.runtime.jar")
 
-// Wie in turkuforms: Vor dem Übersetzen packt das ant-Skript der Plattform die Jars der Runtime aus den
-// übersetzten Klassen in moware neu ins Plugin (mowarePluginAdoption). Dabei leert es dessen jars-Ordner;
-// mowareUpdatePluginForTukru legt turkuforms.war wieder hinein.
-ant.importBuild "${mowareHome}/objectflow/assembly/bmoware.xml"
+// Wie in turkuforms: Das ant-Skript, das die Anwendungen zusammenbaut, wird eingebunden. Es bringt die
+// Skripte der Plattform mit (bmoware.*, moware.*); seine Targets sind hier Tasks gleichen Namens.
+def mcpmeAssembly = "${mowareHome}/mcpme/assembly"
+ant.importBuild "${mcpmeAssembly}/build.xml"
 
-tasks.named('mowareUpdatePluginForTukru') { mustRunAfter 'mowarePluginAdoption' }
+// Vor dem Übersetzen packt bmoware.mowarePluginAdoption die Jars der Runtime aus den übersetzten Klassen
+// in moware neu ins Plugin. Dabei leert es dessen jars-Ordner; mowareUpdatePluginForTukru legt
+// turkuforms.war wieder hinein, mowareUpdatePluginForMcpme (weiter unten) mcpme.war.
+tasks.named('bmoware.mowareUpdatePluginForTukru') { mustRunAfter 'bmoware.mowarePluginAdoption' }
 compileJava {
-    dependsOn 'mowarePluginAdoption', 'mowareUpdatePluginForTukru'
+    dependsOn 'bmoware.mowarePluginAdoption', 'bmoware.mowareUpdatePluginForTukru'
 }
 
 dependencies {
@@ -55,64 +53,50 @@ dependencies {
             "${mowareBasis}/spring-beans-5.3.27.jar",
             "${mowareBasis}/spring-context-5.3.27.jar",
             "${mowareBasis}/joda-time-2.12.5.jar")
-
-    appLibs mowareRuntime
-    appLibs fileTree(dir: mowareBasis, include: '*.jar', excludes: ['slf4j-api*.jar'])
-    appLibs fileTree(dir: "${mpsHome}/lib", includes: ['mps-collections.jar', 'mps-closures.jar', 'mps-references.jar'])
-    appLibs fileTree(dir: "${mowarePluginHome}/jars/addons", include: 'mysql*.jar')
-    // PDF-Erzeugung der Runtime (FOP)
-    appLibs fileTree(dir: "${mowarePluginHome}/jars/printing21", include: '*.jar')
 }
 
-// mcpme.war: der Server ohne Anwendung, Grundlage für das WAR jeder Anwendung
+// mcpme.war: der Server ohne Anwendung und ohne Runtime, Grundlage für das WAR jeder Anwendung. Eine
+// web.xml hat es nicht; die Vorlage dafür liegt wie bei turkuforms in moware (mcpme/assembly/artefact).
 war {
     archiveFileName = "mcpme.war"
 }
 
 // ---- Anwendungen -------------------------------------------------------------------------------
-// Je Anwendung ein vollständiges WAR: mcpme + Runtime + generierte Klassen der Anwendung. Die
-// Spring-Konfiguration kommt aus dem Modell der Anwendung (eine OFXConfig mit der McpAppFactory).
-// gradle.properties nennt die Anwendungen unter "apps" und je Anwendung <name>Classes, <name>Config
-// und <name>AppClass. Der Name ist zugleich der Pfad im Tomcat: http://<host>:<port>/<name>/mcp
+// Je Anwendung baut ein Target in moware/mcpme/assembly/build.xml ein vollständiges WAR: mcpme.war aus dem
+// Plugin, Runtime und generierte Klassen der Anwendung. App-Klasse, Konfiguration und Klassenverzeichnis
+// stehen dort. Das WAR heißt <name>##<version>.war; der Name ist der Pfad im Tomcat:
+// http://<host>:<port>/<name>/mcp
 
-def appNames = (findProperty('apps') ?: '').split(',').collect { it.trim() }.findAll { it }
+// mcpme.war nach moware legen, von dort kommt es ins Plugin.
+tasks.register('mowareIntegrate', Copy) {
+    from tasks.named('war')
+    into "${mowareHome}/mcpme/jars"
+}
+tasks.named('bmoware.mowareUpdatePluginForMcpme') {
+    dependsOn 'mowareIntegrate'
+}
 
-appNames.each { String app ->
-    def appClasses = property("${app}Classes")
-    def appConfig = property("${app}Config")
-    def appClass = property("${app}AppClass")
-    def appBuild = layout.buildDirectory.dir(app)
+// Wie in turkuforms: mcpme.war für den Bau des MoWare-Plugins bereitstellen (mwbuild/dobuild_25.sh ruft
+// davor clean auf).
+tasks.register('zz_buildForMoWarePlugin') {
+    dependsOn 'bmoware.mowareUpdatePluginForMcpme'
+}
 
-    tasks.register("${app}WebXml", Copy) {
-        from 'src/main/webapp/WEB-INF/web.xml'
-        into appBuild
-        // Die Werte gehören zu den Eingaben, sonst bemerkt Gradle einen Wechsel der Konfiguration nicht.
-        inputs.property('config', appConfig)
-        inputs.property('appClass', appClass)
-        filter { String line ->
-            line.replace('APPLICATION_CONFIG', appConfig).replace('APPLICATION_FQNAME', appClass)
-        }
+['simpleone', 'fuhrpark', 'fakereko'].each { String app ->
+    def antTarget = "mcpme${app.capitalize()}"
+    tasks.named(antTarget) {
+        dependsOn 'bmoware.mowareUpdatePluginForMcpme'
     }
 
-    tasks.register("${app}War", War) {
-        dependsOn 'classes', "${app}WebXml"
-        archiveFileName = "${app}.war"
-        destinationDirectory = layout.buildDirectory.dir('apps')
-        classpath = sourceSets.main.runtimeClasspath + configurations.appLibs + files(appClasses)
-        webXml = appBuild.map { it.file('web.xml') }.get().asFile
-        // src/main/webapp kommt über das War-Plugin von selbst dazu; dessen web.xml ist nur die Vorlage.
-        def template = file('src/main/webapp/WEB-INF/web.xml')
-        eachFile { if (it.file == template) { it.exclude() } }
-    }
-
-    // Ein einzelnes WAR in den lokalen Tomcat kopieren, zum Beispiel: ./gradlew deployFuhrpark
+    // Ein einzelnes WAR bauen und in den lokalen Tomcat kopieren, zum Beispiel: ./gradlew deployFuhrpark
     tasks.register("deploy${app.capitalize()}", Copy) {
-        from tasks.named("${app}War")
+        dependsOn antTarget
+        from("${mcpmeAssembly}/dist") { include "${app}##*.war" }
         into "${tomcatHome}/webapps"
     }
 }
 
-// Alle WARs in den lokalen Tomcat 11 kopieren (tomcatHome in gradle.properties).
+// Alle WARs bauen und in den lokalen Tomcat 11 kopieren (tomcatHome in gradle.properties).
 tasks.register('deploy') {
-    dependsOn appNames.collect { "deploy${it.capitalize()}" }
+    dependsOn 'deploySimpleone', 'deployFuhrpark', 'deployFakereko'
 }
